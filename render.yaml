@@ -3,6 +3,7 @@ services:
     name: wrapped-but-vibed
     runtime: docker
     plan: free
+    autoDeploy: false
     healthCheckPath: /api/health
     envVars:
       - key: DATABASE_URL
