@@ -1,0 +1,151 @@
+import { Disc3, ExternalLink, Pause, Play, RotateCcw, Shield, Volume2 } from 'lucide-react';
+import type { SdkStatus } from '../hooks/useSpotifyPlayer';
+import type { LiveTrackPayload } from '../types/models';
+
+interface SpotifyPlayerDeckProps {
+  track: LiveTrackPayload | null;
+  sdkStatus: SdkStatus;
+  sdkMessage: string;
+  isPaused: boolean;
+  volume: number;
+  onActivate: () => void;
+  onPlayTrack: (uri: string, startMs: number) => void;
+  onTogglePlay: () => void;
+  onVolumeChange: (v: number) => void;
+}
+
+function spotifyOpenLink(track: LiveTrackPayload): string {
+  if (track.external_url) return track.external_url;
+  const parts = track.uri.split(':');
+  if (parts.length === 3 && parts[1] === 'track') {
+    return `https://open.spotify.com/track/${parts[2]}`;
+  }
+  return 'https://open.spotify.com';
+}
+
+export function SpotifyPlayerDeck({
+  track,
+  sdkStatus,
+  sdkMessage,
+  isPaused,
+  volume,
+  onActivate,
+  onPlayTrack,
+  onTogglePlay,
+  onVolumeChange,
+}: SpotifyPlayerDeckProps) {
+  const masked = Boolean(track?.masked);
+
+  return (
+    <footer className="border-t border-[#2A3137] bg-[#14171A] px-6 py-4">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-4">
+          {track && !masked && track.album_image_url ? (
+            <img
+              src={track.album_image_url}
+              alt={`${track.name ?? 'Track'} cover`}
+              className="h-14 w-14 rounded-lg object-cover"
+            />
+          ) : (
+            <div className="flex h-14 w-14 items-center justify-center rounded-lg bg-[#1D2226] border border-[#3D474F]">
+              {masked ? (
+                <Shield className="h-6 w-6 text-[#F5B82E]" aria-hidden="true" />
+              ) : (
+                <Disc3 className="h-6 w-6 text-[#1ED760]" aria-hidden="true" />
+              )}
+            </div>
+          )}
+
+          <div className="min-w-0">
+            {!track ? (
+              <>
+                <p className="font-semibold text-[#F5F7F5]">No track linked to this round</p>
+                <p className="text-sm text-[#8B9690]">
+                  {sdkStatus === 'ready'
+                    ? 'Spotify Web Player standing by'
+                    : sdkMessage || 'Attach tracks in Quiz Studio to spin audio live'}
+                </p>
+              </>
+            ) : masked ? (
+              <>
+                <p className="flex items-center gap-2 font-bold text-[#F5B82E]">
+                  <Shield className="h-4 w-4" aria-hidden="true" />
+                  Spoiler Shield Active — Mystery Track Playing
+                </p>
+                <p className="text-sm text-[#B3BDB8]">
+                  Song title, artist, and album cover reveal once answers lock.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="truncate text-base font-bold text-[#F5F7F5]">
+                  {track.name ?? 'Linked Track'}
+                </p>
+                <p className="truncate text-sm text-[#B3BDB8]">{track.artist ?? ''}</p>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {sdkStatus === 'ready' && track && (
+            <>
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                aria-label={isPaused ? 'Play track' : 'Pause track'}
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#1ED760] text-[#071A0D] hover:bg-[#19C255]"
+              >
+                {isPaused ? <Play className="h-5 w-5" /> : <Pause className="h-5 w-5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => onPlayTrack(track.uri, track.start_ms)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#3D474F] bg-[#1D2226] px-3 py-2 text-sm font-semibold text-[#F5F7F5] hover:border-[#1ED760]"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                Cue {Math.floor(track.start_ms / 1000)}s
+              </button>
+              <div className="hidden items-center gap-2 sm:flex">
+                <Volume2 className="h-4 w-4 text-[#B3BDB8]" aria-hidden="true" />
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={volume}
+                  onChange={(e) => onVolumeChange(Number(e.target.value))}
+                  aria-label="Spotify playback volume"
+                  className="w-24 accent-[#1ED760]"
+                />
+              </div>
+            </>
+          )}
+
+          {sdkStatus !== 'ready' && (
+            <button
+              type="button"
+              onClick={onActivate}
+              disabled={sdkStatus === 'connecting'}
+              className="rounded-lg border border-[#1ED760] bg-[#1D2226] px-4 py-2 text-sm font-semibold text-[#1ED760] hover:bg-[#1ED760] hover:text-[#071A0D] disabled:opacity-50"
+            >
+              {sdkStatus === 'connecting' ? 'Connecting Spotify...' : 'Activate Spotify Web Player'}
+            </button>
+          )}
+
+          {track && (
+            <a
+              href={spotifyOpenLink(track)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#3D474F] px-3 py-2 text-sm font-medium text-[#B3BDB8] hover:border-[#F5F7F5] hover:text-[#F5F7F5]"
+            >
+              Open in Spotify
+              <ExternalLink className="h-4 w-4" aria-hidden="true" />
+            </a>
+          )}
+        </div>
+      </div>
+    </footer>
+  );
+}

@@ -1,0 +1,24 @@
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { HomePage } from './pages/HomePage';
+import { HostDashboardPage } from './pages/HostDashboardPage';
+import { HostGamePage } from './pages/HostGamePage';
+import { IntakePage } from './pages/IntakePage';
+import { PlayerPage } from './pages/PlayerPage';
+import { QuizStudioPage } from './pages/QuizStudioPage';
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/submit/:token" element={<IntakePage />} />
+        <Route path="/host" element={<HostDashboardPage />} />
+        <Route path="/host/quizzes/:quizId" element={<QuizStudioPage />} />
+        <Route path="/host/game/:pin" element={<HostGamePage />} />
+        <Route path="/join" element={<PlayerPage />} />
+        <Route path="/join/:pin" element={<PlayerPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </BrowserRouter>
+  );
+}
