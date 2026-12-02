@@ -68,18 +68,23 @@ Open `http://127.0.0.1:5173` in your browser.
 4. Copy Client ID (and Client Secret if configured) into `.env` as `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, and `SPOTIFY_REDIRECT_URI`.
 5. Optionally restrict hosting to specific Spotify user IDs with `HOST_SPOTIFY_IDS=your_spotify_id`.
 
-## Free Hosting (Neon Postgres + Render)
-1. **Database (Free Neon Postgres)**:
-   - Create a free project at [neon.tech](https://neon.tech) and copy the connection string (`postgresql://...`).
-2. **App (Free Render Web Service)**:
-   - Connect this repository on [render.com](https://render.com) using the included `render.yaml` and multi-stage `Dockerfile` (builds React `frontend/dist` and serves it from FastAPI on one origin).
-   - Set environment variables in Render:
+## Free Hosting & CI/CD (Neon Postgres + Render + GitHub Actions)
+1. **Create a free Neon Postgres database**:
+   - Create a free project at [neon.tech](https://neon.tech) and copy the pooled connection string (`postgresql://...`). The backend automatically normalizes it for `asyncpg` (`ssl=require`, stripping `channel_binding`).
+2. **Deploy the Render Blueprint (`render.yaml`)**:
+   - In [render.com](https://render.com), choose **New → Blueprint**, connect this repository, and apply `render.yaml` (uses the multi-stage `Dockerfile` to build and serve the React SPA from FastAPI on one origin, with `/api/health` checks).
+   - Fill in the environment variables (`APP_SECRET` is auto-generated and `DEV_HOST_PASSPHRASE` stays empty to disable local passphrase login):
      - `DATABASE_URL`: your Neon Postgres connection string
      - `PUBLIC_BASE_URL`: `https://<your-app>.onrender.com`
      - `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`
      - `SPOTIFY_REDIRECT_URI`: `https://<your-app>.onrender.com/api/auth/spotify/callback`
      - `HOST_SPOTIFY_IDS`: your Spotify user ID
-     - `DEV_HOST_PASSPHRASE`: leave empty in production to disable local passphrase login
+   - After the service is created, open **Settings → Deploy Hook** in Render and copy the Deploy Hook URL.
+3. **Enable CI/CD auto-deploy on push to `main`**:
+   - In GitHub, open **Settings → Secrets and variables → Actions → New repository secret** and add `RENDER_DEPLOY_HOOK_URL` with the Render Deploy Hook URL.
+   - `render.yaml` sets `autoDeploy: false` so pushes to `main` are gated by `.github/workflows/ci-deploy.yml` (backend lint/tests, frontend typecheck/build, and Docker build) before triggering a single Render deploy.
+4. **Register the production Spotify callback URL**:
+   - In the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), open your app settings and add `https://<your-app>.onrender.com/api/auth/spotify/callback` under **Redirect URIs**.
 
 ## Verification Commands
 ```bash

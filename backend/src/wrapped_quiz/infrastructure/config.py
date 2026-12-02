@@ -2,22 +2,40 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_SSLMODE_REQUIRE_VALUES = {"require", "verify-full", "verify-ca"}
+
 
 def normalize_database_url(raw: str) -> str:
-    if not raw.strip():
-        return "sqlite+aiosqlite:///./wrapped_local.db"
     url = raw.strip()
-    if url.startswith("postgres://"):
-        url = "postgresql+asyncpg://" + url[len("postgres://") :]
-    elif url.startswith("postgresql://") and "+asyncpg" not in url:
-        url = "postgresql+asyncpg://" + url[len("postgresql://") :]
-    # asyncpg uses ssl=require rather than sslmode=require
-    if "postgresql+asyncpg://" in url and "sslmode=" in url:
-        url = url.replace("sslmode=", "ssl=")
-    return url
+    if not url:
+        return "sqlite+aiosqlite:///./wrapped_local.db"
+
+    parts = urlsplit(url)
+    if parts.scheme.lower() not in {"postgres", "postgresql", "postgresql+asyncpg"}:
+        return url
+
+    params = parse_qsl(parts.query, keep_blank_values=True)
+    has_ssl = any(k.lower() == "ssl" for k, _ in params)
+    cleaned: list[tuple[str, str]] = []
+    for key, value in params:
+        lower = key.lower()
+        if lower == "channel_binding":
+            # asyncpg rejects libpq's channel_binding query param with TypeError
+            continue
+        if lower == "sslmode":
+            if has_ssl:
+                continue
+            ssl_val = "require" if value.lower() in _SSLMODE_REQUIRE_VALUES else value
+            cleaned.append(("ssl", ssl_val))
+            has_ssl = True
+            continue
+        cleaned.append((key, value))
+
+    return urlunsplit(parts._replace(scheme="postgresql+asyncpg", query=urlencode(cleaned)))
 
 
 class Settings(BaseSettings):
