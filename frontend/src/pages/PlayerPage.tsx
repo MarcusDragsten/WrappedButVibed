@@ -1,0 +1,325 @@
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { CheckCircle2, Disc3, Trophy, XCircle } from 'lucide-react';
+import { api, wsUrl } from '../api/client';
+import { AnswerShape, PAD_THEMES } from '../components/AnswerShape';
+import type { LiveGameState } from '../types/models';
+
+export function PlayerPage() {
+  const { pin: paramPin } = useParams();
+  const navigate = useNavigate();
+
+  const [pinInput, setPinInput] = useState((paramPin ?? '').toUpperCase());
+  const [nickname, setNickname] = useState('');
+  const [joinedPin, setJoinedPin] = useState('');
+  const [reconnectToken, setReconnectToken] = useState('');
+  const [state, setState] = useState<LiveGameState | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const [numericGuess, setNumericGuess] = useState<number>(0);
+  const wsRef = useRef<WebSocket | null>(null);
+
+  const connectSocket = useCallback((roomPin: string, token: string) => {
+    wsRef.current?.close();
+    const ws = new WebSocket(wsUrl(`/ws/player/${roomPin}?token=${encodeURIComponent(token)}`));
+    wsRef.current = ws;
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === 'state') {
+        setState(msg as LiveGameState);
+        setError('');
+      } else if (msg.type === 'error') {
+        setError(msg.message);
+      }
+    };
+    ws.onclose = (ev) => {
+      if (ev.code === 4404 || ev.code === 4401) {
+        sessionStorage.removeItem(`wbv_player_${roomPin}`);
+        setJoinedPin('');
+        setState(null);
+        setError('Room closed or session expired.');
+      }
+    };
+  }, []);
+
+  // Auto-reconnect if player already joined this PIN before lock/refresh
+  useEffect(() => {
+    const clean = (paramPin ?? '').toUpperCase();
+    if (!clean) return;
+    setPinInput(clean);
+    const saved = sessionStorage.getItem(`wbv_player_${clean}`);
+    if (saved) {
+      api
+        .joinGame(clean, '', saved)
+        .then((res) => {
+          setJoinedPin(res.pin);
+          setReconnectToken(res.reconnect_token);
+          connectSocket(res.pin, res.reconnect_token);
+        })
+        .catch(() => {
+          sessionStorage.removeItem(`wbv_player_${clean}`);
+        });
+    }
+    return () => wsRef.current?.close();
+  }, [paramPin, connectSocket]);
+
+  // Reset numeric slider midpoint when a new numeric question starts
+  useEffect(() => {
+    const q = state?.question;
+    if (q?.kind === 'numeric_guess') {
+      const lo = q.numeric_min ?? 0;
+      const hi = q.numeric_max ?? 100000;
+      setNumericGuess(Math.round((lo + hi) / 2));
+    }
+  }, [state?.question?.id, state?.question?.kind, state?.question?.numeric_min, state?.question?.numeric_max]);
+
+  async function handleJoin(e: FormEvent) {
+    e.preventDefault();
+    const clean = pinInput.trim().toUpperCase();
+    if (!clean || !nickname.trim()) return;
+    setError('');
+    setBusy(true);
+    try {
+      const res = await api.joinGame(clean, nickname.trim());
+      sessionStorage.setItem(`wbv_player_${res.pin}`, res.reconnect_token);
+      setJoinedPin(res.pin);
+      setReconnectToken(res.reconnect_token);
+      if (paramPin?.toUpperCase() !== res.pin) {
+        navigate(`/join/${res.pin}`, { replace: true });
+      }
+      connectSocket(res.pin, res.reconnect_token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not join game.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submitChoice(optionIndex: number) {
+    wsRef.current?.send(JSON.stringify({ type: 'answer', option_index: optionIndex }));
+  }
+
+  function submitNumeric(e: FormEvent) {
+    e.preventDefault();
+    wsRef.current?.send(JSON.stringify({ type: 'answer', numeric_value: numericGuess }));
+  }
+
+  if (!joinedPin || !reconnectToken) {
+    return (
+      <div className="flex min-h-screen flex-col justify-center bg-[#0B0D0E] px-6 py-12">
+        <div className="mx-auto w-full max-w-sm space-y-8">
+          <div className="space-y-2 text-center">
+            <Link to="/" className="inline-flex items-center gap-2 text-[#1ED760]">
+              <Disc3 className="h-6 w-6" aria-hidden="true" />
+              <span className="font-[family-name:var(--font-display)] text-xl font-bold text-[#F5F7F5]">
+                WrappedButVibed
+              </span>
+            </Link>
+            <h1 className="text-3xl font-extrabold">Join Game</h1>
+            <p className="text-sm text-[#B3BDB8]">No account needed — just a room PIN and nickname.</p>
+          </div>
+
+          <form
+            onSubmit={handleJoin}
+            className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 space-y-5"
+          >
+            <div>
+              <label htmlFor="p-pin" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
+                Room PIN
+              </label>
+              <input
+                id="p-pin"
+                required
+                maxLength={6}
+                value={pinInput}
+                onChange={(e) => setPinInput(e.target.value.toUpperCase().slice(0, 6))}
+                placeholder="A7K9P2"
+                className="tabular-nums-mono w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-3 text-center text-2xl font-bold tracking-widest text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="p-nick" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
+                Nickname
+              </label>
+              <input
+                id="p-nick"
+                required
+                maxLength={24}
+                value={nickname}
+                onChange={(e) => setNickname(e.target.value)}
+                placeholder="Your name on the scoreboard"
+                className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-3 text-base text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+              />
+            </div>
+
+            {error && (
+              <div role="alert" className="rounded-lg border border-[#E84545] p-3 text-sm text-[#E84545]">
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full rounded-lg bg-[#1ED760] py-3.5 text-base font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-50"
+            >
+              {busy ? 'Joining...' : 'Join Room'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  const me = state?.me;
+  const q = state?.question;
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#0B0D0E] text-[#F5F7F5]">
+      <header className="flex items-center justify-between border-b border-[#2A3137] bg-[#14171A] px-4 py-3">
+        <div className="font-bold">{me?.nickname ?? nickname}</div>
+        <div className="flex items-center gap-3 text-sm">
+          <span className="tabular-nums-mono rounded bg-[#1D2226] px-2.5 py-1 font-bold text-[#1ED760]">
+            {(me?.score ?? 0).toLocaleString()} pts
+          </span>
+          {me?.rank && (
+            <span className="tabular-nums-mono text-[#B3BDB8]">#{me.rank}</span>
+          )}
+        </div>
+      </header>
+
+      <main className="mx-auto flex w-full max-w-lg flex-1 flex-col justify-center p-5 space-y-6">
+        {error && (
+          <div role="alert" className="rounded-lg border border-[#E84545] bg-[#14171A] p-3 text-sm text-[#E84545]">
+            {error}
+          </div>
+        )}
+
+        {!state || state.phase === 'LOBBY' ? (
+          <div className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-8 text-center space-y-3">
+            <h1 className="text-2xl font-extrabold">You&apos;re in!</h1>
+            <p className="text-sm text-[#B3BDB8]">
+              Look at the big screen for <strong>{state?.quiz_title ?? joinedPin}</strong>. Your
+              session is saved if your phone locks.
+            </p>
+          </div>
+        ) : state.phase === 'QUESTION_INTRO' ? (
+          <div className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-8 text-center space-y-3">
+            <p className="tabular-nums-mono text-sm font-bold text-[#1ED760]">
+              Round {(q?.index ?? 0) + 1} of {state.total_questions}
+            </p>
+            <h1 className="text-2xl font-extrabold">Eyes on the big screen</h1>
+            <p className="text-sm text-[#B3BDB8]">Answer buttons unlock in a moment.</p>
+          </div>
+        ) : state.phase === 'QUESTION_ACTIVE' && q ? (
+          me?.has_answered ? (
+            <div className="rounded-2xl border border-[#1ED760] bg-[#14171A] p-8 text-center space-y-3">
+              <CheckCircle2 className="mx-auto h-12 w-12 text-[#1ED760]" aria-hidden="true" />
+              <h1 className="text-2xl font-extrabold">Answer Locked In</h1>
+              <p className="text-sm text-[#B3BDB8]">Waiting for the reveal on the big screen...</p>
+            </div>
+          ) : q.kind === 'multiple_choice' ? (
+            <div className="space-y-4">
+              <h1 className="text-lg font-bold leading-snug">{q.prompt}</h1>
+              <div className="grid grid-cols-2 gap-3">
+                {q.options.map((opt, idx) => {
+                  const theme = PAD_THEMES[idx % 4];
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => submitChoice(idx)}
+                      className={`flex min-h-32 flex-col items-center justify-center gap-3 rounded-2xl p-4 text-center font-extrabold ${theme.bg} ${theme.hover} ${theme.ink}`}
+                    >
+                      <AnswerShape index={idx} size={28} />
+                      <span className="text-base leading-tight">{opt}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <form
+              onSubmit={submitNumeric}
+              className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 space-y-6"
+            >
+              <h1 className="text-xl font-bold">{q.prompt}</h1>
+              <div className="space-y-3">
+                <div className="tabular-nums-mono text-center text-4xl font-extrabold text-[#1ED760]">
+                  {numericGuess.toLocaleString()} {q.numeric_unit ?? ''}
+                </div>
+                <input
+                  type="range"
+                  min={q.numeric_min ?? 0}
+                  max={q.numeric_max ?? 100000}
+                  step={(q.numeric_max ?? 100) > 1000 ? 100 : 1}
+                  value={numericGuess}
+                  onChange={(e) => setNumericGuess(Number(e.target.value))}
+                  aria-label="Numeric guess slider"
+                  className="w-full accent-[#1ED760]"
+                />
+                <input
+                  type="number"
+                  value={numericGuess}
+                  onChange={(e) => setNumericGuess(Number(e.target.value))}
+                  aria-label="Exact numeric guess"
+                  className="tabular-nums-mono w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-3 text-center text-lg font-bold text-[#F5F7F5]"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full rounded-lg bg-[#1ED760] py-4 text-base font-bold text-[#071A0D] hover:bg-[#19C255]"
+              >
+                Lock In Guess
+              </button>
+            </form>
+          )
+        ) : state.phase === 'QUESTION_REVEAL' ? (
+          <div className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-8 text-center space-y-4">
+            {me?.last_answer?.is_correct ? (
+              <>
+                <CheckCircle2 className="mx-auto h-14 w-14 text-[#1ED760]" aria-hidden="true" />
+                <h1 className="text-3xl font-extrabold text-[#1ED760]">
+                  +{me.last_answer.points_awarded.toLocaleString()} pts
+                </h1>
+                <p className="text-sm text-[#B3BDB8]">Nice call! Streak: {me.streak}</p>
+              </>
+            ) : (
+              <>
+                <XCircle className="mx-auto h-14 w-14 text-[#E84545]" aria-hidden="true" />
+                <h1 className="text-3xl font-extrabold">Not this round</h1>
+                <p className="text-sm text-[#B3BDB8]">Check the big screen for the reveal.</p>
+              </>
+            )}
+          </div>
+        ) : state.phase === 'LEADERBOARD' ? (
+          <div className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-8 text-center space-y-3">
+            <p className="text-sm text-[#B3BDB8]">Current Standing</p>
+            <h1 className="tabular-nums-mono text-5xl font-extrabold text-[#1ED760]">
+              #{me?.rank ?? '—'}
+            </h1>
+            <p className="tabular-nums-mono text-xl font-bold">
+              {(me?.score ?? 0).toLocaleString()} points
+            </p>
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-[#F5B82E] bg-[#14171A] p-8 text-center space-y-4">
+            <Trophy className="mx-auto h-14 w-14 text-[#F5B82E]" aria-hidden="true" />
+            <h1 className="text-3xl font-extrabold">Final Rank: #{me?.rank ?? '—'}</h1>
+            <p className="tabular-nums-mono text-2xl font-bold text-[#1ED760]">
+              {(me?.score ?? 0).toLocaleString()} points
+            </p>
+            <Link
+              to="/"
+              className="inline-block rounded-lg border border-[#3D474F] px-5 py-2.5 text-sm font-semibold text-[#F5F7F5]"
+            >
+              Done
+            </Link>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

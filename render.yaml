@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: wrapped-but-vibed
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: APP_SECRET
+        generateValue: true
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: SPOTIFY_CLIENT_ID
+        sync: false
+      - key: SPOTIFY_CLIENT_SECRET
+        sync: false
+      - key: SPOTIFY_REDIRECT_URI
+        sync: false
+      - key: HOST_SPOTIFY_IDS
+        sync: false
+      - key: DEV_HOST_PASSPHRASE
+        value: ""

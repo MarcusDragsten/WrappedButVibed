@@ -1,0 +1,198 @@
+export type RoundCategory =
+  | 'top_song_mystery'
+  | 'top_artist'
+  | 'minutes_and_age'
+  | 'vibe_cards'
+  | 'superlatives_genres';
+
+export type QuestionKind = 'multiple_choice' | 'numeric_guess';
+
+export type GamePhase =
+  | 'LOBBY'
+  | 'QUESTION_INTRO'
+  | 'QUESTION_ACTIVE'
+  | 'QUESTION_REVEAL'
+  | 'LEADERBOARD'
+  | 'PODIUM';
+
+export interface ScoringConfig {
+  speed_bonus_enabled: boolean;
+  timer_enabled: boolean;
+  default_timer_seconds: number;
+  base_points: number;
+  max_speed_bonus: number;
+  numeric_tolerance_pct: number;
+}
+
+export interface TrackRef {
+  uri: string;
+  name: string;
+  artist: string;
+  album_image_url?: string | null;
+  start_ms: number;
+  external_url?: string | null;
+}
+
+export interface Quiz {
+  id: string;
+  title: string;
+  intake_token: string;
+  submissions_open: boolean;
+  scoring: ScoringConfig;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Submission {
+  id: string;
+  quiz_id: string;
+  submitted_at: string;
+  nickname: string;
+  top_songs: string[];
+  top_song_play_count?: number | null;
+  top_artists: string[];
+  top_genres: string[];
+  minutes_listened?: number | null;
+  top_album?: string | null;
+  top_podcast?: string | null;
+  intro_track?: string | null;
+  listening_age?: number | null;
+  sound_status?: string | null;
+  listening_place?: string | null;
+  year_as_book?: string | null;
+  listening_power?: number | null;
+  top_artist_rank_pct?: number | null;
+  audio_twin_location?: string | null;
+  audio_twin_gift_song?: string | null;
+}
+
+export interface Question {
+  id: string;
+  quiz_id: string;
+  position: number;
+  category: RoundCategory;
+  kind: QuestionKind;
+  prompt: string;
+  subtitle?: string | null;
+  options: string[];
+  correct_option_index?: number | null;
+  correct_numeric_value?: number | null;
+  numeric_unit?: string | null;
+  numeric_min?: number | null;
+  numeric_max?: number | null;
+  reveal_detail?: string | null;
+  spoiler_shield: boolean;
+  track?: TrackRef | null;
+  timer_seconds?: number | null;
+  subject_nickname?: string | null;
+}
+
+export interface AuthState {
+  authenticated: boolean;
+  host: {
+    host_id: string;
+    display_name: string;
+    auth_mode: string;
+    spotify_connected: boolean;
+  } | null;
+  spotify_configured: boolean;
+  dev_login_enabled: boolean;
+}
+
+export interface SpotifyPlaylist {
+  id: string;
+  name: string;
+  owner: string;
+  collaborative: boolean;
+  track_count: number;
+  image_url?: string | null;
+}
+
+export interface ImportPreview {
+  headers: string[];
+  sample_rows: Record<string, string>[];
+  total_rows: number;
+  suggested_mapping: Record<string, string>;
+}
+
+export interface LiveTrackPayload {
+  uri: string;
+  start_ms: number;
+  masked: boolean;
+  name: string | null;
+  artist: string | null;
+  album_image_url: string | null;
+  external_url: string | null;
+}
+
+export interface LiveQuestionPayload {
+  id: string;
+  index: number;
+  total: number;
+  category: RoundCategory;
+  kind: QuestionKind;
+  prompt: string;
+  subtitle?: string | null;
+  options: string[];
+  numeric_unit?: string | null;
+  numeric_min?: number | null;
+  numeric_max?: number | null;
+  spoiler_shield: boolean;
+  timer_enabled: boolean;
+  timer_seconds: number;
+  started_at_ms: number | null;
+  answered_count: number;
+  track: LiveTrackPayload | null;
+  correct_option_index?: number | null;
+  correct_numeric_value?: number | null;
+  reveal_detail?: string | null;
+  option_counts?: number[];
+  numeric_guesses?: { nickname: string; value: number; points: number }[];
+}
+
+export interface LeaderboardEntry {
+  player_id: string;
+  nickname: string;
+  score: number;
+  rank: number;
+  previous_rank: number | null;
+  rank_delta: number;
+  streak: number;
+  connected: boolean;
+}
+
+export interface LiveGameState {
+  type: 'state';
+  pin: string;
+  quiz_title: string;
+  phase: GamePhase;
+  question_index: number;
+  total_questions: number;
+  player_count: number;
+  players: { id: string; nickname: string; score: number; connected: boolean }[];
+  question: LiveQuestionPayload | null;
+  leaderboard: LeaderboardEntry[];
+  me?: {
+    id: string;
+    nickname: string;
+    score: number;
+    rank: number | null;
+    rank_delta: number;
+    streak: number;
+    has_answered: boolean;
+    last_answer: {
+      option_index: number | null;
+      numeric_value: number | null;
+      is_correct: boolean;
+      points_awarded: number;
+    } | null;
+  };
+}
+
+export const CATEGORY_LABELS: Record<RoundCategory, string> = {
+  top_song_mystery: 'Mystery Song & Intro',
+  top_artist: 'Top Artist Card',
+  minutes_and_age: 'Minutes & Listening Age',
+  vibe_cards: '2026 Vibe Card',
+  superlatives_genres: 'Group Superlative',
+};

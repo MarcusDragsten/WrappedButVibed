@@ -1,0 +1,289 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from wrapped_quiz.domain.entities import (
+    Question,
+    QuestionKind,
+    Quiz,
+    RoundCategory,
+    ScoringConfig,
+    TrackRef,
+    WrappedSubmission,
+)
+
+
+class ScoringConfigSchema(BaseModel):
+    speed_bonus_enabled: bool = True
+    timer_enabled: bool = True
+    default_timer_seconds: int = Field(default=20, ge=5, le=120)
+    base_points: int = Field(default=1000, ge=100, le=10000)
+    max_speed_bonus: int = Field(default=500, ge=0, le=5000)
+    numeric_tolerance_pct: float = Field(default=0.25, ge=0.05, le=1.0)
+
+    def to_domain(self) -> ScoringConfig:
+        return ScoringConfig(
+            speed_bonus_enabled=self.speed_bonus_enabled,
+            timer_enabled=self.timer_enabled,
+            default_timer_seconds=self.default_timer_seconds,
+            base_points=self.base_points,
+            max_speed_bonus=self.max_speed_bonus,
+            numeric_tolerance_pct=self.numeric_tolerance_pct,
+        )
+
+    @classmethod
+    def from_domain(cls, sc: ScoringConfig) -> ScoringConfigSchema:
+        return cls(
+            speed_bonus_enabled=sc.speed_bonus_enabled,
+            timer_enabled=sc.timer_enabled,
+            default_timer_seconds=sc.default_timer_seconds,
+            base_points=sc.base_points,
+            max_speed_bonus=sc.max_speed_bonus,
+            numeric_tolerance_pct=sc.numeric_tolerance_pct,
+        )
+
+
+class TrackRefSchema(BaseModel):
+    uri: str
+    name: str
+    artist: str
+    album_image_url: str | None = None
+    start_ms: int = Field(default=0, ge=0)
+    external_url: str | None = None
+
+    def to_domain(self) -> TrackRef:
+        return TrackRef(
+            uri=self.uri,
+            name=self.name,
+            artist=self.artist,
+            album_image_url=self.album_image_url,
+            start_ms=self.start_ms,
+            external_url=self.external_url,
+        )
+
+    @classmethod
+    def from_domain(cls, t: TrackRef) -> TrackRefSchema:
+        return cls(
+            uri=t.uri,
+            name=t.name,
+            artist=t.artist,
+            album_image_url=t.album_image_url,
+            start_ms=t.start_ms,
+            external_url=t.external_url,
+        )
+
+
+class QuizCreateSchema(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    scoring: ScoringConfigSchema | None = None
+
+
+class QuizUpdateSchema(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    submissions_open: bool | None = None
+    scoring: ScoringConfigSchema | None = None
+
+
+class QuizResponseSchema(BaseModel):
+    id: str
+    title: str
+    intake_token: str
+    submissions_open: bool
+    scoring: ScoringConfigSchema
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_domain(cls, q: Quiz) -> QuizResponseSchema:
+        return cls(
+            id=q.id,
+            title=q.title,
+            intake_token=q.intake_token,
+            submissions_open=q.submissions_open,
+            scoring=ScoringConfigSchema.from_domain(q.scoring),
+            created_at=q.created_at,
+            updated_at=q.updated_at,
+        )
+
+
+class SubmissionCreateSchema(BaseModel):
+    nickname: str = Field(min_length=1, max_length=40)
+    top_songs: list[str] = Field(default_factory=list, max_length=5)
+    top_song_play_count: int | None = Field(default=None, ge=0, le=100000)
+    top_artists: list[str] = Field(default_factory=list, max_length=5)
+    top_genres: list[str] = Field(default_factory=list, max_length=5)
+    minutes_listened: int | None = Field(default=None, ge=0, le=527040)
+    top_album: str | None = Field(default=None, max_length=160)
+    top_podcast: str | None = Field(default=None, max_length=160)
+    intro_track: str | None = Field(default=None, max_length=160)
+    listening_age: int | None = Field(default=None, ge=5, le=120)
+    sound_status: str | None = Field(default=None, max_length=80)
+    listening_place: str | None = Field(default=None, max_length=120)
+    year_as_book: str | None = Field(default=None, max_length=160)
+    listening_power: int | None = Field(default=None, ge=1, le=1000)
+    top_artist_rank_pct: float | None = Field(default=None, gt=0.0, le=100.0)
+    audio_twin_location: str | None = Field(default=None, max_length=120)
+    audio_twin_gift_song: str | None = Field(default=None, max_length=160)
+
+    def to_domain(self) -> WrappedSubmission:
+        return WrappedSubmission(
+            id="",
+            quiz_id="",
+            nickname=self.nickname,
+            top_songs=self.top_songs,
+            top_song_play_count=self.top_song_play_count,
+            top_artists=self.top_artists,
+            top_genres=self.top_genres,
+            minutes_listened=self.minutes_listened,
+            top_album=self.top_album or None,
+            top_podcast=self.top_podcast or None,
+            intro_track=self.intro_track or None,
+            listening_age=self.listening_age,
+            sound_status=self.sound_status or None,
+            listening_place=self.listening_place or None,
+            year_as_book=self.year_as_book or None,
+            listening_power=self.listening_power,
+            top_artist_rank_pct=self.top_artist_rank_pct,
+            audio_twin_location=self.audio_twin_location or None,
+            audio_twin_gift_song=self.audio_twin_gift_song or None,
+        )
+
+
+class SubmissionResponseSchema(SubmissionCreateSchema):
+    id: str
+    quiz_id: str
+    submitted_at: datetime
+
+    @classmethod
+    def from_domain(cls, s: WrappedSubmission) -> SubmissionResponseSchema:
+        return cls(
+            id=s.id,
+            quiz_id=s.quiz_id,
+            submitted_at=s.submitted_at,
+            nickname=s.nickname,
+            top_songs=s.top_songs,
+            top_song_play_count=s.top_song_play_count,
+            top_artists=s.top_artists,
+            top_genres=s.top_genres,
+            minutes_listened=s.minutes_listened,
+            top_album=s.top_album,
+            top_podcast=s.top_podcast,
+            intro_track=s.intro_track,
+            listening_age=s.listening_age,
+            sound_status=s.sound_status,
+            listening_place=s.listening_place,
+            year_as_book=s.year_as_book,
+            listening_power=s.listening_power,
+            top_artist_rank_pct=s.top_artist_rank_pct,
+            audio_twin_location=s.audio_twin_location,
+            audio_twin_gift_song=s.audio_twin_gift_song,
+        )
+
+
+class QuestionInputSchema(BaseModel):
+    category: RoundCategory = RoundCategory.TOP_SONG_MYSTERY
+    kind: QuestionKind = QuestionKind.MULTIPLE_CHOICE
+    prompt: str = Field(min_length=1, max_length=300)
+    subtitle: str | None = Field(default=None, max_length=200)
+    options: list[str] = Field(default_factory=list)
+    correct_option_index: int | None = None
+    correct_numeric_value: float | None = None
+    numeric_unit: str | None = Field(default=None, max_length=32)
+    numeric_min: float | None = None
+    numeric_max: float | None = None
+    reveal_detail: str | None = Field(default=None, max_length=300)
+    spoiler_shield: bool = False
+    track: TrackRefSchema | None = None
+    timer_seconds: int | None = Field(default=None, ge=5, le=120)
+    subject_nickname: str | None = Field(default=None, max_length=60)
+    position: int = 0
+
+    def to_domain(self, question_id: str = "", quiz_id: str = "") -> Question:
+        return Question(
+            id=question_id,
+            quiz_id=quiz_id,
+            position=self.position,
+            category=self.category,
+            kind=self.kind,
+            prompt=self.prompt,
+            subtitle=self.subtitle,
+            options=self.options,
+            correct_option_index=self.correct_option_index,
+            correct_numeric_value=self.correct_numeric_value,
+            numeric_unit=self.numeric_unit,
+            numeric_min=self.numeric_min,
+            numeric_max=self.numeric_max,
+            reveal_detail=self.reveal_detail,
+            spoiler_shield=self.spoiler_shield,
+            track=self.track.to_domain() if self.track else None,
+            timer_seconds=self.timer_seconds,
+            subject_nickname=self.subject_nickname,
+        )
+
+
+class QuestionResponseSchema(QuestionInputSchema):
+    id: str
+    quiz_id: str
+
+    @classmethod
+    def from_domain(cls, q: Question) -> QuestionResponseSchema:
+        return cls(
+            id=q.id,
+            quiz_id=q.quiz_id,
+            position=q.position,
+            category=q.category,
+            kind=q.kind,
+            prompt=q.prompt,
+            subtitle=q.subtitle,
+            options=q.options,
+            correct_option_index=q.correct_option_index,
+            correct_numeric_value=q.correct_numeric_value,
+            numeric_unit=q.numeric_unit,
+            numeric_min=q.numeric_min,
+            numeric_max=q.numeric_max,
+            reveal_detail=q.reveal_detail,
+            spoiler_shield=q.spoiler_shield,
+            track=TrackRefSchema.from_domain(q.track) if q.track else None,
+            timer_seconds=q.timer_seconds,
+            subject_nickname=q.subject_nickname,
+        )
+
+
+class GenerateQuestionsSchema(BaseModel):
+    max_questions: int = Field(default=15, ge=1, le=50)
+    replace_existing: bool = True
+    playlist_id: str | None = None
+    seed: int | None = None
+
+
+class ReorderQuestionsSchema(BaseModel):
+    ordered_ids: list[str]
+
+
+class DevLoginSchema(BaseModel):
+    passphrase: str
+    display_name: str = Field(default="Local Host", min_length=1, max_length=60)
+
+
+class CreateGameSchema(BaseModel):
+    quiz_id: str
+
+
+class JoinGameSchema(BaseModel):
+    nickname: str = Field(default="", max_length=24)
+    reconnect_token: str | None = None
+
+
+class ImportPreviewResponse(BaseModel):
+    headers: list[str]
+    sample_rows: list[dict[str, str]]
+    total_rows: int
+    suggested_mapping: dict[str, str]
+
+
+class ImportCommitResponse(BaseModel):
+    imported_count: int
+    row_errors: list[dict[str, Any]]

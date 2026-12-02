@@ -1,0 +1,1103 @@
+import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  Check,
+  Copy,
+  Disc3,
+  Music,
+  Play,
+  Plus,
+  Shield,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { api } from '../api/client';
+import { QrCodeBox } from '../components/QrCodeBox';
+import { SpotifyTrackPicker } from '../components/SpotifyTrackPicker';
+import {
+  CATEGORY_LABELS,
+  type AuthState,
+  type ImportPreview,
+  type Question,
+  type QuestionKind,
+  type Quiz,
+  type RoundCategory,
+  type ScoringConfig,
+  type SpotifyPlaylist,
+  type Submission,
+  type TrackRef,
+} from '../types/models';
+
+const IMPORT_FIELDS: { key: string; label: string }[] = [
+  { key: 'nickname', label: 'Nickname (required)' },
+  { key: 'top_songs', label: 'Top 5 Songs' },
+  { key: 'top_song_play_count', label: '#1 Song Play Count' },
+  { key: 'top_artists', label: 'Top 5 Artists' },
+  { key: 'top_genres', label: 'Top 5 Genres' },
+  { key: 'minutes_listened', label: 'Minutes Listened' },
+  { key: 'intro_track', label: 'Intro Track (1st song 2026)' },
+  { key: 'listening_age', label: 'Listening Age 2.0' },
+  { key: 'sound_status', label: 'Sound Status' },
+  { key: 'listening_place', label: 'Listening Place' },
+  { key: 'year_as_book', label: 'Your Year as a Book' },
+  { key: 'listening_power', label: 'Listening Power (1-1000)' },
+  { key: 'top_artist_rank_pct', label: 'Top Artist Rank %' },
+  { key: 'audio_twin_location', label: 'Audio Twin Location' },
+  { key: 'audio_twin_gift_song', label: 'Audio Twin Gift Song' },
+  { key: 'top_album', label: 'Top Album' },
+  { key: 'top_podcast', label: 'Top Podcast' },
+];
+
+export function QuizStudioPage() {
+  const { quizId = '' } = useParams();
+  const navigate = useNavigate();
+
+  const [auth, setAuth] = useState<AuthState | null>(null);
+  const [quiz, setQuiz] = useState<Quiz | null>(null);
+  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [playlists, setPlaylists] = useState<SpotifyPlaylist[]>([]);
+  const [tab, setTab] = useState<'data' | 'questions' | 'scoring'>('data');
+
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  // Import state
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [importErrors, setImportErrors] = useState<{ row: number; nickname: string; error: string }[]>([]);
+
+  // Generator options
+  const [maxGen, setMaxGen] = useState(15);
+  const [genPlaylistId, setGenPlaylistId] = useState('');
+
+  // Question editor + track picker
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Omit<Question, 'id' | 'quiz_id'> | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  // Scoring form state
+  const [scoring, setScoring] = useState<ScoringConfig | null>(null);
+  const [titleInput, setTitleInput] = useState('');
+
+  const loadAll = useCallback(async () => {
+    const [me, qz, subs, qs] = await Promise.all([
+      api.getAuthMe(),
+      api.getQuiz(quizId),
+      api.listSubmissions(quizId),
+      api.listQuestions(quizId),
+    ]);
+    setAuth(me);
+    setQuiz(qz);
+    setTitleInput(qz.title);
+    setScoring(qz.scoring);
+    setSubmissions(subs);
+    setQuestions(qs);
+    if (me.host?.spotify_connected) {
+      api.listPlaylists().then(setPlaylists).catch(() => {});
+    }
+  }, [quizId]);
+
+  useEffect(() => {
+    loadAll().catch((err: Error) => setError(err.message));
+  }, [loadAll]);
+
+  const intakeUrl = quiz ? `${window.location.origin}/submit/${quiz.intake_token}` : '';
+
+  async function copyIntakeLink() {
+    if (!intakeUrl) return;
+    await navigator.clipboard.writeText(intakeUrl);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+
+  async function toggleIntakeOpen() {
+    if (!quiz) return;
+    const updated = await api.updateQuiz(quiz.id, { submissions_open: !quiz.submissions_open });
+    setQuiz(updated);
+  }
+
+  async function handlePurge() {
+    if (!quiz) return;
+    const res = await api.purgeSubmissions(quiz.id);
+    setSubmissions([]);
+    setNotice(`Purged ${res.deleted} contestant submission(s) from the database.`);
+  }
+
+  async function handleFileSelect(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !quiz) return;
+    setError('');
+    setNotice('');
+    setImportErrors([]);
+    setImportFile(file);
+    try {
+      const pv = await api.previewImport(quiz.id, file);
+      setPreview(pv);
+      setMapping(pv.suggested_mapping);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Preview failed.');
+    }
+  }
+
+  async function handleCommitImport() {
+    if (!quiz || !importFile) return;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.commitImport(quiz.id, importFile, mapping);
+      setNotice(`Imported ${res.imported_count} contestant(s).`);
+      setImportErrors(res.row_errors);
+      setPreview(null);
+      setImportFile(null);
+      setSubmissions(await api.listSubmissions(quiz.id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Import failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleGenerate() {
+    if (!quiz) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const qs = await api.generateQuestions(quiz.id, {
+        max_questions: maxGen,
+        replace_existing: true,
+        playlist_id: genPlaylistId || null,
+      });
+      setQuestions(qs);
+      setNotice(`Generated ${qs.length} balanced Wrapped 2026 questions.`);
+      setTab('questions');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Generation failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startNewQuestion() {
+    setEditingId('NEW');
+    setDraft({
+      position: questions.length,
+      category: 'top_song_mystery',
+      kind: 'multiple_choice',
+      prompt: '',
+      subtitle: '',
+      options: ['', '', '', ''],
+      correct_option_index: 0,
+      correct_numeric_value: null,
+      numeric_unit: null,
+      numeric_min: null,
+      numeric_max: null,
+      reveal_detail: '',
+      spoiler_shield: true,
+      track: null,
+      timer_seconds: null,
+      subject_nickname: null,
+    });
+  }
+
+  function startEditQuestion(q: Question) {
+    setEditingId(q.id);
+    setDraft({
+      position: q.position,
+      category: q.category,
+      kind: q.kind,
+      prompt: q.prompt,
+      subtitle: q.subtitle ?? '',
+      options: q.options.length ? [...q.options] : ['', ''],
+      correct_option_index: q.correct_option_index ?? 0,
+      correct_numeric_value: q.correct_numeric_value ?? null,
+      numeric_unit: q.numeric_unit ?? '',
+      numeric_min: q.numeric_min ?? null,
+      numeric_max: q.numeric_max ?? null,
+      reveal_detail: q.reveal_detail ?? '',
+      spoiler_shield: q.spoiler_shield,
+      track: q.track ?? null,
+      timer_seconds: q.timer_seconds ?? null,
+      subject_nickname: q.subject_nickname ?? null,
+    });
+  }
+
+  async function saveDraft(e: FormEvent) {
+    e.preventDefault();
+    if (!quiz || !draft) return;
+    setError('');
+    setBusy(true);
+    try {
+      const cleaned: Omit<Question, 'id' | 'quiz_id'> = {
+        ...draft,
+        options:
+          draft.kind === 'multiple_choice'
+            ? draft.options.map((o) => o.trim()).filter(Boolean)
+            : [],
+        correct_option_index:
+          draft.kind === 'multiple_choice' ? draft.correct_option_index ?? 0 : null,
+        correct_numeric_value:
+          draft.kind === 'numeric_guess' ? draft.correct_numeric_value ?? 0 : null,
+      };
+      if (editingId === 'NEW') {
+        await api.addQuestion(quiz.id, cleaned);
+      } else if (editingId) {
+        await api.updateQuestion(quiz.id, editingId, cleaned);
+      }
+      setEditingId(null);
+      setDraft(null);
+      setQuestions(await api.listQuestions(quiz.id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Save failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function moveQuestion(index: number, delta: -1 | 1) {
+    if (!quiz) return;
+    const target = index + delta;
+    if (target < 0 || target >= questions.length) return;
+    const next = [...questions];
+    const [item] = next.splice(index, 1);
+    next.splice(target, 0, item);
+    setQuestions(next);
+    const updated = await api.reorderQuestions(
+      quiz.id,
+      next.map((q) => q.id)
+    );
+    setQuestions(updated);
+  }
+
+  async function deleteQuestion(questionId: string) {
+    if (!quiz) return;
+    await api.deleteQuestion(quiz.id, questionId);
+    setQuestions((prev) => prev.filter((q) => q.id !== questionId));
+  }
+
+  async function saveScoring(e: FormEvent) {
+    e.preventDefault();
+    if (!quiz || !scoring) return;
+    setError('');
+    setBusy(true);
+    try {
+      const updated = await api.updateQuiz(quiz.id, { title: titleInput.trim(), scoring });
+      setQuiz(updated);
+      setNotice('Quiz settings saved.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save settings.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function launchGame() {
+    if (!quiz) return;
+    setError('');
+    try {
+      const game = await api.createGame(quiz.id);
+      sessionStorage.setItem(`wbv_host_${game.pin}`, game.host_token);
+      navigate(`/host/game/${game.pin}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not launch game.');
+    }
+  }
+
+  if (!quiz || !scoring) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0B0D0E] text-[#B3BDB8]">
+        {error ? error : 'Loading Quiz Studio...'}
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#0B0D0E] text-[#F5F7F5]">
+      <header className="border-b border-[#2A3137] bg-[#14171A]">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
+          <div className="flex items-center gap-4">
+            <Link
+              to="/host"
+              className="inline-flex items-center gap-1.5 text-sm text-[#B3BDB8] hover:text-[#F5F7F5]"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              Quizzes
+            </Link>
+            <div className="flex items-center gap-2">
+              <Disc3 className="h-5 w-5 text-[#1ED760]" aria-hidden="true" />
+              <h1 className="text-xl font-bold">{quiz.title}</h1>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={launchGame}
+            disabled={questions.length === 0}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#1ED760] px-5 py-2.5 text-sm font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-40"
+          >
+            <Play className="h-4 w-4" aria-hidden="true" />
+            Launch Big Screen ({questions.length} Qs)
+          </button>
+        </div>
+
+        <nav className="mx-auto flex max-w-6xl gap-1 px-6">
+          {(
+            [
+              ['data', `1. Contestant Data (${submissions.length})`],
+              ['questions', `2. Quiz Questions (${questions.length})`],
+              ['scoring', '3. Scoring & Settings'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={`border-b-2 px-4 py-3 text-sm font-semibold ${
+                tab === id
+                  ? 'border-[#1ED760] text-[#F5F7F5]'
+                  : 'border-transparent text-[#B3BDB8] hover:text-[#F5F7F5]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      <main className="mx-auto max-w-6xl px-6 py-8 space-y-6">
+        {error && (
+          <div role="alert" className="rounded-lg border border-[#E84545] bg-[#14171A] p-4 text-sm text-[#E84545]">
+            {error}
+          </div>
+        )}
+        {notice && (
+          <div className="rounded-lg border border-[#1ED760] bg-[#14171A] p-4 text-sm text-[#1ED760]">
+            {notice}
+          </div>
+        )}
+
+        {tab === 'data' && (
+          <div className="space-y-8">
+            <section className="grid gap-8 rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 lg:grid-cols-12">
+              <div className="space-y-4 lg:col-span-8">
+                <h2 className="text-2xl font-bold">Share Wrapped 2026 Intake Link</h2>
+                <p className="text-sm text-[#B3BDB8]">
+                  Send this link or show the QR code so contestants can enter their Spotify Wrapped
+                  2026 stats directly. No accounts or logins required.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    readOnly
+                    value={intakeUrl}
+                    aria-label="Shareable intake URL"
+                    className="tabular-nums-mono flex-1 rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2.5 text-sm text-[#F5F7F5]"
+                  />
+                  <button
+                    type="button"
+                    onClick={copyIntakeLink}
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#1D2226] border border-[#3D474F] px-4 py-2.5 text-sm font-semibold hover:border-[#1ED760]"
+                  >
+                    {copied ? <Check className="h-4 w-4 text-[#1ED760]" /> : <Copy className="h-4 w-4" />}
+                    {copied ? 'Copied' : 'Copy'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleIntakeOpen}
+                    className="rounded-lg border border-[#3D474F] bg-[#1D2226] px-4 py-2.5 text-sm font-semibold hover:border-[#F5B82E]"
+                  >
+                    {quiz.submissions_open ? 'Close Intake' : 'Re-open Intake'}
+                  </button>
+                </div>
+              </div>
+              <div className="flex justify-center lg:col-span-4">
+                <QrCodeBox url={intakeUrl} size={160} label="Wrapped 2026 intake QR code" />
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-2xl font-bold">Import CSV / Excel (Microsoft Forms)</h2>
+                  <p className="text-sm text-[#B3BDB8]">
+                    Upload a <code>.csv</code> or <code>.xlsx</code> export, verify column mapping,
+                    and import.
+                  </p>
+                </div>
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#1D2226] border border-[#3D474F] px-4 py-2.5 text-sm font-semibold hover:border-[#1ED760]">
+                  <Upload className="h-4 w-4" aria-hidden="true" />
+                  Choose .csv or .xlsx
+                  <input
+                    type="file"
+                    accept=".csv,.xlsx"
+                    onChange={handleFileSelect}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+
+              {preview && (
+                <div className="space-y-4 border-t border-[#2A3137] pt-4">
+                  <p className="text-sm font-semibold text-[#1ED760]">
+                    Detected {preview.total_rows} row(s) and {preview.headers.length} column(s). Map
+                    columns below:
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {IMPORT_FIELDS.map((f) => (
+                      <div key={f.key}>
+                        <label
+                          htmlFor={`map-${f.key}`}
+                          className="block text-xs font-medium text-[#B3BDB8] mb-1"
+                        >
+                          {f.label}
+                        </label>
+                        <select
+                          id={`map-${f.key}`}
+                          value={mapping[f.key] ?? ''}
+                          onChange={(e) =>
+                            setMapping((prev) => ({ ...prev, [f.key]: e.target.value }))
+                          }
+                          className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                        >
+                          <option value="">— Ignore —</option>
+                          {preview.headers.map((h) => (
+                            <option key={h} value={h}>
+                              {h}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCommitImport}
+                    disabled={busy || !mapping.nickname}
+                    className="rounded-lg bg-[#1ED760] px-5 py-2.5 text-sm font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-40"
+                  >
+                    {busy ? 'Importing...' : `Import ${preview.total_rows} Rows`}
+                  </button>
+                </div>
+              )}
+
+              {importErrors.length > 0 && (
+                <div className="rounded-lg border border-[#F5B82E] bg-[#0B0D0E] p-4 text-sm space-y-1">
+                  <p className="font-semibold text-[#F5B82E]">
+                    {importErrors.length} row(s) skipped due to validation errors:
+                  </p>
+                  {importErrors.map((re) => (
+                    <p key={re.row} className="text-[#B3BDB8]">
+                      Row {re.row} ({re.nickname || 'blank'}): {re.error}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-2xl font-bold">
+                    Collected Submissions ({submissions.length})
+                  </h2>
+                  <p className="text-sm text-[#B3BDB8]">
+                    Stored privately in your database. Generate questions or purge after the party.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  {playlists.length > 0 && (
+                    <select
+                      aria-label="Match Spotify playlist tracks"
+                      value={genPlaylistId}
+                      onChange={(e) => setGenPlaylistId(e.target.value)}
+                      className="rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                    >
+                      <option value="">No playlist track matching</option>
+                      {playlists.map((pl) => (
+                        <option key={pl.id} value={pl.id}>
+                          Match playlist: {pl.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <input
+                    type="number"
+                    min={3}
+                    max={40}
+                    value={maxGen}
+                    onChange={(e) => setMaxGen(Number(e.target.value) || 15)}
+                    aria-label="Number of questions to generate"
+                    className="tabular-nums-mono w-20 rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleGenerate}
+                    disabled={busy || submissions.length < 2}
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#1ED760] px-4 py-2.5 text-sm font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-40"
+                  >
+                    <Sparkles className="h-4 w-4" aria-hidden="true" />
+                    Generate Quiz
+                  </button>
+                  {submissions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handlePurge}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E84545] px-3 py-2.5 text-sm font-semibold text-[#E84545] hover:bg-[#E84545] hover:text-[#FFFFFF]"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      Purge Data
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {submissions.length === 0 ? (
+                <p className="text-sm text-[#8B9690]">
+                  No contestant submissions yet. Share the intake link above or import a CSV/XLSX
+                  sheet (at least 2 submissions needed to auto-generate).
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-[#2A3137] text-[#8B9690]">
+                      <tr>
+                        <th className="py-2 pr-4">Nickname</th>
+                        <th className="py-2 pr-4">#1 Song</th>
+                        <th className="py-2 pr-4">#1 Artist</th>
+                        <th className="py-2 pr-4">Minutes</th>
+                        <th className="py-2 pr-4">Age 2.0</th>
+                        <th className="py-2 pr-4">Sound Status</th>
+                        <th className="py-2">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#2A3137]">
+                      {submissions.map((s) => (
+                        <tr key={s.id}>
+                          <td className="py-3 pr-4 font-semibold">{s.nickname}</td>
+                          <td className="py-3 pr-4 text-[#B3BDB8]">{s.top_songs[0] ?? '—'}</td>
+                          <td className="py-3 pr-4 text-[#B3BDB8]">{s.top_artists[0] ?? '—'}</td>
+                          <td className="tabular-nums-mono py-3 pr-4 text-[#B3BDB8]">
+                            {s.minutes_listened?.toLocaleString() ?? '—'}
+                          </td>
+                          <td className="tabular-nums-mono py-3 pr-4 text-[#B3BDB8]">
+                            {s.listening_age ?? '—'}
+                          </td>
+                          <td className="py-3 pr-4 text-[#B3BDB8]">{s.sound_status ?? '—'}</td>
+                          <td className="py-3">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.deleteSubmission(quiz.id, s.id);
+                                setSubmissions((prev) => prev.filter((item) => item.id !== s.id));
+                              }}
+                              aria-label={`Remove ${s.nickname}`}
+                              className="text-[#8B9690] hover:text-[#E84545]"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {tab === 'questions' && (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <h2 className="text-2xl font-bold">Question Deck ({questions.length})</h2>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={handleGenerate}
+                  disabled={busy || submissions.length < 2}
+                  className="inline-flex items-center gap-2 rounded-lg border border-[#3D474F] bg-[#1D2226] px-4 py-2.5 text-sm font-semibold hover:border-[#1ED760] disabled:opacity-40"
+                >
+                  <Sparkles className="h-4 w-4 text-[#1ED760]" aria-hidden="true" />
+                  Regenerate from Stats
+                </button>
+                <button
+                  type="button"
+                  onClick={startNewQuestion}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#1ED760] px-4 py-2.5 text-sm font-bold text-[#071A0D] hover:bg-[#19C255]"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Add Custom Question
+                </button>
+              </div>
+            </div>
+
+            {draft && (
+              <form
+                onSubmit={saveDraft}
+                className="rounded-2xl border border-[#1ED760] bg-[#14171A] p-6 space-y-5"
+              >
+                <h3 className="text-xl font-bold">
+                  {editingId === 'NEW' ? 'New Question' : 'Edit Question'}
+                </h3>
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <div>
+                    <label htmlFor="q-cat" className="block text-sm text-[#B3BDB8] mb-1">
+                      Category
+                    </label>
+                    <select
+                      id="q-cat"
+                      value={draft.category}
+                      onChange={(e) =>
+                        setDraft({ ...draft, category: e.target.value as RoundCategory })
+                      }
+                      className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                    >
+                      {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="q-kind" className="block text-sm text-[#B3BDB8] mb-1">
+                      Answer Type
+                    </label>
+                    <select
+                      id="q-kind"
+                      value={draft.kind}
+                      onChange={(e) =>
+                        setDraft({ ...draft, kind: e.target.value as QuestionKind })
+                      }
+                      className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                    >
+                      <option value="multiple_choice">Multiple Choice (2–4 options)</option>
+                      <option value="numeric_guess">Closest Numeric Guess</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="q-timer" className="block text-sm text-[#B3BDB8] mb-1">
+                      Timer override (sec, optional)
+                    </label>
+                    <input
+                      id="q-timer"
+                      type="number"
+                      min={5}
+                      max={120}
+                      value={draft.timer_seconds ?? ''}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          timer_seconds: e.target.value ? Number(e.target.value) : null,
+                        })
+                      }
+                      placeholder={`Default (${quiz.scoring.default_timer_seconds}s)`}
+                      className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="q-prompt" className="block text-sm text-[#B3BDB8] mb-1">
+                    Question Prompt
+                  </label>
+                  <input
+                    id="q-prompt"
+                    required
+                    value={draft.prompt}
+                    onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
+                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-base text-[#F5F7F5]"
+                  />
+                </div>
+
+                {draft.kind === 'multiple_choice' ? (
+                  <div className="space-y-3">
+                    <p className="text-sm font-medium text-[#B3BDB8]">
+                      Answer Options (select the radio button for the correct answer)
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {[0, 1, 2, 3].map((idx) => (
+                        <div key={idx} className="flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="correct-opt"
+                            checked={draft.correct_option_index === idx}
+                            onChange={() => setDraft({ ...draft, correct_option_index: idx })}
+                            aria-label={`Mark option ${idx + 1} correct`}
+                            className="h-4 w-4 accent-[#1ED760]"
+                          />
+                          <input
+                            value={draft.options[idx] ?? ''}
+                            onChange={(e) => {
+                              const next = [...draft.options];
+                              next[idx] = e.target.value;
+                              setDraft({ ...draft, options: next });
+                            }}
+                            placeholder={`Option ${idx + 1}`}
+                            className="flex-1 rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid gap-4 sm:grid-cols-4">
+                    <div>
+                      <label htmlFor="q-num" className="block text-sm text-[#B3BDB8] mb-1">
+                        Correct Value
+                      </label>
+                      <input
+                        id="q-num"
+                        type="number"
+                        required
+                        value={draft.correct_numeric_value ?? ''}
+                        onChange={(e) =>
+                          setDraft({ ...draft, correct_numeric_value: Number(e.target.value) })
+                        }
+                        className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="q-unit" className="block text-sm text-[#B3BDB8] mb-1">
+                        Unit
+                      </label>
+                      <input
+                        id="q-unit"
+                        value={draft.numeric_unit ?? ''}
+                        onChange={(e) => setDraft({ ...draft, numeric_unit: e.target.value })}
+                        placeholder="minutes / years"
+                        className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="q-min" className="block text-sm text-[#B3BDB8] mb-1">
+                        Slider Min
+                      </label>
+                      <input
+                        id="q-min"
+                        type="number"
+                        value={draft.numeric_min ?? ''}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            numeric_min: e.target.value ? Number(e.target.value) : null,
+                          })
+                        }
+                        className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="q-max" className="block text-sm text-[#B3BDB8] mb-1">
+                        Slider Max
+                      </label>
+                      <input
+                        id="q-max"
+                        type="number"
+                        value={draft.numeric_max ?? ''}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            numeric_max: e.target.value ? Number(e.target.value) : null,
+                          })
+                        }
+                        className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="q-reveal" className="block text-sm text-[#B3BDB8] mb-1">
+                      Reveal Fun Fact (shown on reveal)
+                    </label>
+                    <input
+                      id="q-reveal"
+                      value={draft.reveal_detail ?? ''}
+                      onChange={(e) => setDraft({ ...draft, reveal_detail: e.target.value })}
+                      className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                    />
+                  </div>
+                  <div className="flex flex-col justify-end gap-2">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setPickerOpen(true)}
+                        className="inline-flex items-center gap-2 rounded-lg border border-[#3D474F] bg-[#1D2226] px-4 py-2 text-sm font-semibold hover:border-[#1ED760]"
+                      >
+                        <Music className="h-4 w-4 text-[#1ED760]" aria-hidden="true" />
+                        {draft.track ? `Track: ${draft.track.name}` : 'Attach Spotify Track'}
+                      </button>
+                      {draft.track && (
+                        <button
+                          type="button"
+                          onClick={() => setDraft({ ...draft, track: null })}
+                          className="text-sm text-[#E84545] hover:underline"
+                        >
+                          Remove track
+                        </button>
+                      )}
+                    </div>
+                    <label className="inline-flex items-center gap-2 text-sm text-[#B3BDB8]">
+                      <input
+                        type="checkbox"
+                        checked={draft.spoiler_shield}
+                        onChange={(e) => setDraft({ ...draft, spoiler_shield: e.target.checked })}
+                        className="h-4 w-4 accent-[#1ED760]"
+                      />
+                      Enable Spoiler Shield (mask track title/artist/art until reveal)
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex gap-3">
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="rounded-lg bg-[#1ED760] px-5 py-2.5 text-sm font-bold text-[#071A0D] hover:bg-[#19C255]"
+                  >
+                    Save Question
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingId(null);
+                      setDraft(null);
+                    }}
+                    className="rounded-lg border border-[#3D474F] px-4 py-2.5 text-sm font-semibold text-[#B3BDB8]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {questions.length === 0 ? (
+              <div className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-8 text-center text-sm text-[#B3BDB8]">
+                No questions yet. Add contestant submissions and click <strong>Generate Quiz</strong>,
+                or create custom questions above.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#2A3137] rounded-2xl border border-[#2A3137] bg-[#14171A]">
+                {questions.map((q, idx) => (
+                  <div
+                    key={q.id}
+                    className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                        <span className="tabular-nums-mono rounded bg-[#1D2226] px-2 py-0.5 text-[#1ED760]">
+                          Q{idx + 1}
+                        </span>
+                        <span className="rounded bg-[#1D2226] px-2 py-0.5 text-[#B3BDB8]">
+                          {CATEGORY_LABELS[q.category]}
+                        </span>
+                        {q.spoiler_shield && (
+                          <span className="inline-flex items-center gap-1 rounded bg-[#1D2226] px-2 py-0.5 text-[#F5B82E]">
+                            <Shield className="h-3 w-3" aria-hidden="true" />
+                            Spoiler Shield
+                          </span>
+                        )}
+                        {q.track && (
+                          <span className="inline-flex items-center gap-1 rounded bg-[#1D2226] px-2 py-0.5 text-[#1ED760]">
+                            <Music className="h-3 w-3" aria-hidden="true" />
+                            {q.track.name} ({Math.floor(q.track.start_ms / 1000)}s)
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-base font-bold text-[#F5F7F5]">{q.prompt}</p>
+                      <p className="text-sm text-[#8B9690]">
+                        {q.kind === 'multiple_choice'
+                          ? `Answer: ${q.options[q.correct_option_index ?? 0] ?? '—'} · Options: ${q.options.join(' / ')}`
+                          : `Closest guess target: ${q.correct_numeric_value} ${q.numeric_unit ?? ''}`}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => moveQuestion(idx, -1)}
+                        disabled={idx === 0}
+                        aria-label="Move question up"
+                        className="rounded-lg border border-[#2A3137] p-2 text-[#B3BDB8] hover:border-[#3D474F] disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveQuestion(idx, 1)}
+                        disabled={idx === questions.length - 1}
+                        aria-label="Move question down"
+                        className="rounded-lg border border-[#2A3137] p-2 text-[#B3BDB8] hover:border-[#3D474F] disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => startEditQuestion(q)}
+                        className="rounded-lg border border-[#3D474F] bg-[#1D2226] px-3 py-2 text-sm font-semibold hover:border-[#1ED760]"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteQuestion(q.id)}
+                        aria-label="Delete question"
+                        className="rounded-lg border border-[#2A3137] p-2 text-[#8B9690] hover:border-[#E84545] hover:text-[#E84545]"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === 'scoring' && (
+          <form
+            onSubmit={saveScoring}
+            className="max-w-2xl rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 space-y-6"
+          >
+            <h2 className="text-2xl font-bold">Quiz &amp; Scoring Settings</h2>
+            <div>
+              <label htmlFor="s-title" className="block text-sm text-[#B3BDB8] mb-1">
+                Quiz Title
+              </label>
+              <input
+                id="s-title"
+                required
+                value={titleInput}
+                onChange={(e) => setTitleInput(e.target.value)}
+                className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-base text-[#F5F7F5]"
+              />
+            </div>
+
+            <div className="space-y-3 border-t border-[#2A3137] pt-4">
+              <label className="flex items-center gap-3 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={scoring.timer_enabled}
+                  onChange={(e) => setScoring({ ...scoring, timer_enabled: e.target.checked })}
+                  className="h-4 w-4 accent-[#1ED760]"
+                />
+                Enable per-question countdown timer
+              </label>
+              <label className="flex items-center gap-3 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={scoring.speed_bonus_enabled}
+                  onChange={(e) =>
+                    setScoring({ ...scoring, speed_bonus_enabled: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-[#1ED760]"
+                />
+                Enable Kahoot-style speed bonus for faster correct answers
+              </label>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="s-sec" className="block text-sm text-[#B3BDB8] mb-1">
+                  Default Timer (seconds)
+                </label>
+                <input
+                  id="s-sec"
+                  type="number"
+                  min={5}
+                  max={120}
+                  value={scoring.default_timer_seconds}
+                  onChange={(e) =>
+                    setScoring({ ...scoring, default_timer_seconds: Number(e.target.value) || 20 })
+                  }
+                  className="tabular-nums-mono w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                />
+              </div>
+              <div>
+                <label htmlFor="s-base" className="block text-sm text-[#B3BDB8] mb-1">
+                  Base Points per Correct Answer
+                </label>
+                <input
+                  id="s-base"
+                  type="number"
+                  min={100}
+                  max={10000}
+                  step={100}
+                  value={scoring.base_points}
+                  onChange={(e) =>
+                    setScoring({ ...scoring, base_points: Number(e.target.value) || 1000 })
+                  }
+                  className="tabular-nums-mono w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                />
+              </div>
+              <div>
+                <label htmlFor="s-bonus" className="block text-sm text-[#B3BDB8] mb-1">
+                  Max Speed Bonus Points
+                </label>
+                <input
+                  id="s-bonus"
+                  type="number"
+                  min={0}
+                  max={5000}
+                  step={50}
+                  value={scoring.max_speed_bonus}
+                  onChange={(e) =>
+                    setScoring({ ...scoring, max_speed_bonus: Number(e.target.value) || 0 })
+                  }
+                  className="tabular-nums-mono w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                />
+              </div>
+              <div>
+                <label htmlFor="s-tol" className="block text-sm text-[#B3BDB8] mb-1">
+                  Numeric Guess Tolerance (e.g. 0.25 = 25%)
+                </label>
+                <input
+                  id="s-tol"
+                  type="number"
+                  step={0.05}
+                  min={0.05}
+                  max={1}
+                  value={scoring.numeric_tolerance_pct}
+                  onChange={(e) =>
+                    setScoring({
+                      ...scoring,
+                      numeric_tolerance_pct: Number(e.target.value) || 0.25,
+                    })
+                  }
+                  className="tabular-nums-mono w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded-lg bg-[#1ED760] px-6 py-3 text-sm font-bold text-[#071A0D] hover:bg-[#19C255]"
+            >
+              Save Scoring Config
+            </button>
+          </form>
+        )}
+      </main>
+
+      {pickerOpen && draft && (
+        <SpotifyTrackPicker
+          spotifyConnected={Boolean(auth?.host?.spotify_connected)}
+          initialTrack={draft.track}
+          onSelect={(track: TrackRef) => {
+            setDraft({ ...draft, track });
+            setPickerOpen(false);
+          }}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,445 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { ArrowRight, Disc3, Trophy, Users } from 'lucide-react';
+import { wsUrl } from '../api/client';
+import { AnswerShape, PAD_THEMES } from '../components/AnswerShape';
+import { QrCodeBox } from '../components/QrCodeBox';
+import { SpotifyPlayerDeck } from '../components/SpotifyPlayerDeck';
+import { useSpotifyPlayer } from '../hooks/useSpotifyPlayer';
+import { CATEGORY_LABELS, type LiveGameState } from '../types/models';
+
+export function HostGamePage() {
+  const { pin = '' } = useParams();
+  const cleanPin = pin.toUpperCase();
+  const [state, setState] = useState<LiveGameState | null>(null);
+  const [wsError, setWsError] = useState('');
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const lastPlayedRef = useRef<string>('');
+
+  const spotify = useSpotifyPlayer();
+
+  useEffect(() => {
+    const token = sessionStorage.getItem(`wbv_host_${cleanPin}`);
+    if (!token) {
+      setWsError('Missing host token for this room. Launch the game from Host Studio.');
+      return;
+    }
+    const ws = new WebSocket(wsUrl(`/ws/host/${cleanPin}?token=${encodeURIComponent(token)}`));
+    wsRef.current = ws;
+
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === 'state') {
+        setState(msg as LiveGameState);
+      } else if (msg.type === 'error') {
+        setWsError(msg.message);
+      }
+    };
+    ws.onerror = () => setWsError('Lost WebSocket connection to room.');
+    ws.onclose = (ev) => {
+      if (ev.code === 4401) {
+        setWsError('Invalid or expired host session.');
+      }
+    };
+    return () => ws.close();
+  }, [cleanPin]);
+
+  const sendAdvance = useCallback(() => {
+    wsRef.current?.send(JSON.stringify({ type: 'advance' }));
+  }, []);
+
+  // Keyboard shortcut (Space / ArrowRight) for big-screen presentation remote
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.code === 'Space' || e.code === 'ArrowRight') {
+        e.preventDefault();
+        sendAdvance();
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sendAdvance]);
+
+  // Countdown timer synced to server started_at_ms
+  useEffect(() => {
+    const q = state?.question;
+    if (state?.phase !== 'QUESTION_ACTIVE' || !q || !q.timer_enabled || !q.started_at_ms) {
+      setSecondsLeft(null);
+      return;
+    }
+    const deadline = q.started_at_ms + q.timer_seconds * 1000;
+    const tick = () => {
+      const rem = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setSecondsLeft(rem);
+    };
+    tick();
+    const id = window.setInterval(tick, 200);
+    return () => window.clearInterval(id);
+  }, [state?.phase, state?.question]);
+
+  // Auto-cue linked Spotify track when a question goes live
+  useEffect(() => {
+    const q = state?.question;
+    if (state?.phase === 'QUESTION_ACTIVE' && q?.track && spotify.status === 'ready') {
+      const key = `${q.id}:${q.track.uri}`;
+      if (lastPlayedRef.current !== key) {
+        lastPlayedRef.current = key;
+        spotify.playTrack(q.track.uri, q.track.start_ms);
+      }
+    }
+    if (state?.phase === 'LEADERBOARD' && spotify.status === 'ready') {
+      spotify.pause();
+    }
+  }, [state?.phase, state?.question, spotify]);
+
+  const joinUrl = `${window.location.origin}/join/${cleanPin}`;
+
+  const nextLabel: Record<string, string> = {
+    LOBBY: 'Start Quiz',
+    QUESTION_INTRO: 'Open Voting',
+    QUESTION_ACTIVE: 'Lock & Reveal Answer',
+    QUESTION_REVEAL:
+      state && state.question_index >= state.total_questions - 1
+        ? 'Show Final Podium'
+        : 'Show Leaderboard',
+    LEADERBOARD: 'Next Question',
+    PODIUM: 'Game Complete',
+  };
+
+  if (wsError && !state) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#0B0D0E] px-6 text-center space-y-4">
+        <h1 className="text-3xl font-bold">Cannot open Big Screen</h1>
+        <p className="text-[#E84545]">{wsError}</p>
+        <Link to="/host" className="rounded-lg bg-[#1ED760] px-5 py-2.5 text-sm font-bold text-[#071A0D]">
+          Back to Host Studio
+        </Link>
+      </div>
+    );
+  }
+
+  if (!state) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0B0D0E] text-xl text-[#B3BDB8]">
+        Connecting to room {cleanPin}...
+      </div>
+    );
+  }
+
+  const q = state.question;
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#0B0D0E] text-[#F5F7F5]">
+      <header className="border-b border-[#2A3137] bg-[#14171A] px-6 py-4">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <Disc3 className="h-7 w-7 text-[#1ED760]" aria-hidden="true" />
+            <span className="font-[family-name:var(--font-display)] text-xl font-bold">
+              {state.quiz_title}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-6">
+            <div className="flex items-center gap-2 text-base font-semibold text-[#B3BDB8]">
+              <Users className="h-5 w-5 text-[#1ED760]" aria-hidden="true" />
+              <span className="tabular-nums-mono">{state.player_count}</span>
+            </div>
+            <div className="rounded-lg bg-[#1D2226] border border-[#3D474F] px-3.5 py-1.5 text-sm">
+              <span className="text-[#8B9690] mr-2">PIN</span>
+              <span className="tabular-nums-mono font-bold tracking-widest text-[#1ED760]">
+                {state.pin}
+              </span>
+            </div>
+            {state.phase !== 'PODIUM' ? (
+              <button
+                type="button"
+                onClick={sendAdvance}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#1ED760] px-5 py-2.5 text-base font-bold text-[#071A0D] hover:bg-[#19C255]"
+              >
+                {nextLabel[state.phase]}
+                <ArrowRight className="h-5 w-5" aria-hidden="true" />
+              </button>
+            ) : (
+              <Link
+                to="/host"
+                className="rounded-lg border border-[#3D474F] bg-[#1D2226] px-5 py-2.5 text-base font-semibold text-[#F5F7F5] hover:border-[#1ED760]"
+              >
+                Exit to Studio
+              </Link>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col justify-center px-8 py-10">
+        {state.phase === 'LOBBY' && (
+          <div className="grid gap-12 lg:grid-cols-12 lg:items-center">
+            <div className="space-y-6 lg:col-span-5">
+              <h1 className="text-4xl font-extrabold lg:text-5xl">Join on your phone</h1>
+              <p className="text-lg text-[#B3BDB8]">
+                Scan the QR code or go to <strong>{window.location.host}/join</strong> and enter:
+              </p>
+              <div className="tabular-nums-mono inline-block rounded-2xl border-2 border-[#1ED760] bg-[#14171A] px-8 py-5 text-6xl font-bold tracking-[0.2em] text-[#1ED760]">
+                {state.pin}
+              </div>
+              <div>
+                <QrCodeBox url={joinUrl} size={220} label={`Join room ${state.pin} QR code`} />
+              </div>
+            </div>
+
+            <div className="space-y-6 lg:col-span-7">
+              <div className="flex items-center justify-between border-b border-[#2A3137] pb-4">
+                <h2 className="text-2xl font-bold">
+                  Players in Lobby ({state.player_count})
+                </h2>
+                <span className="text-sm text-[#8B9690]">
+                  {state.total_questions} rounds ready · Press Space to advance
+                </span>
+              </div>
+
+              {state.players.length === 0 ? (
+                <p className="py-12 text-xl text-[#8B9690]">
+                  Waiting for contestants to scan in...
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-3">
+                  {state.players.map((p) => (
+                    <span
+                      key={p.id}
+                      className={`rounded-xl border px-5 py-3 text-xl font-bold ${
+                        p.connected
+                          ? 'border-[#3D474F] bg-[#14171A] text-[#F5F7F5]'
+                          : 'border-[#2A3137] bg-[#0B0D0E] text-[#8B9690]'
+                      }`}
+                    >
+                      {p.nickname}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {state.phase === 'QUESTION_INTRO' && q && (
+          <div className="mx-auto max-w-4xl text-center space-y-6">
+            <p className="tabular-nums-mono text-lg font-bold text-[#1ED760]">
+              Round {q.index + 1} of {q.total} · {CATEGORY_LABELS[q.category]}
+            </p>
+            <h1 className="text-5xl font-extrabold lg:text-6xl">{q.prompt}</h1>
+            {q.subtitle && <p className="text-2xl text-[#B3BDB8]">{q.subtitle}</p>}
+            <p className="pt-4 text-base text-[#8B9690]">
+              Press Space or click &ldquo;Open Voting&rdquo; when everyone is ready.
+            </p>
+          </div>
+        )}
+
+        {(state.phase === 'QUESTION_ACTIVE' || state.phase === 'QUESTION_REVEAL') && q && (
+          <div className="space-y-8">
+            <div className="flex flex-wrap items-start justify-between gap-6">
+              <div className="space-y-2 max-w-4xl">
+                <p className="tabular-nums-mono text-base font-bold text-[#1ED760]">
+                  Round {q.index + 1} / {q.total} · {CATEGORY_LABELS[q.category]}
+                </p>
+                <h1 className="text-4xl font-extrabold lg:text-5xl">{q.prompt}</h1>
+                {q.subtitle && <p className="text-xl text-[#B3BDB8]">{q.subtitle}</p>}
+              </div>
+
+              <div className="flex items-center gap-4">
+                <div className="rounded-xl border border-[#2A3137] bg-[#14171A] px-5 py-3 text-center">
+                  <div className="tabular-nums-mono text-3xl font-bold text-[#F5F7F5]">
+                    {q.answered_count}/{state.player_count}
+                  </div>
+                  <div className="text-xs font-medium text-[#8B9690]">Answers In</div>
+                </div>
+                {state.phase === 'QUESTION_ACTIVE' && secondsLeft !== null && (
+                  <div
+                    className={`rounded-xl border px-6 py-3 text-center ${
+                      secondsLeft <= 5
+                        ? 'border-[#E84545] bg-[#14171A] text-[#E84545]'
+                        : 'border-[#1ED760] bg-[#14171A] text-[#1ED760]'
+                    }`}
+                  >
+                    <div className="tabular-nums-mono text-4xl font-bold">{secondsLeft}s</div>
+                    <div className="text-xs font-medium text-[#B3BDB8]">Remaining</div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {state.phase === 'QUESTION_REVEAL' && q.reveal_detail && (
+              <div className="rounded-2xl border border-[#1ED760] bg-[#14171A] px-6 py-5 text-2xl font-bold text-[#1ED760]">
+                {q.reveal_detail}
+              </div>
+            )}
+
+            {q.kind === 'multiple_choice' ? (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {q.options.map((opt, idx) => {
+                  const theme = PAD_THEMES[idx % 4];
+                  const isReveal = state.phase === 'QUESTION_REVEAL';
+                  const isCorrect = isReveal && q.correct_option_index === idx;
+                  const count = q.option_counts?.[idx] ?? 0;
+                  const maxCount = Math.max(1, ...(q.option_counts ?? [1]));
+                  const widthPct = Math.round((count / maxCount) * 100);
+
+                  return (
+                    <div
+                      key={idx}
+                      className={`rounded-2xl p-6 transition-opacity ${theme.bg} ${theme.ink} ${
+                        isReveal && !isCorrect ? 'opacity-35' : 'opacity-100'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-4">
+                          <AnswerShape index={idx} size={28} />
+                          <span className="text-2xl font-extrabold lg:text-3xl">{opt}</span>
+                        </div>
+                        {isReveal && (
+                          <span className="tabular-nums-mono text-2xl font-bold">
+                            {count} {count === 1 ? 'vote' : 'votes'}
+                          </span>
+                        )}
+                      </div>
+                      {isReveal && (
+                        <div className="mt-4 h-2.5 w-full rounded-full bg-black/25">
+                          <div
+                            className="h-full rounded-full bg-current"
+                            style={{ width: `${widthPct}%` }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-8 space-y-6">
+                {state.phase === 'QUESTION_ACTIVE' ? (
+                  <p className="text-2xl text-[#B3BDB8]">
+                    Contestants are dialing in their closest guess ({q.numeric_unit ?? 'number'})...
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-baseline gap-4">
+                      <span className="text-xl text-[#B3BDB8]">Exact Answer:</span>
+                      <span className="tabular-nums-mono text-5xl font-extrabold text-[#1ED760]">
+                        {q.correct_numeric_value?.toLocaleString()} {q.numeric_unit ?? ''}
+                      </span>
+                    </div>
+                    {q.numeric_guesses && q.numeric_guesses.length > 0 && (
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        {q.numeric_guesses.map((g, i) => (
+                          <div
+                            key={`${g.nickname}-${i}`}
+                            className="rounded-xl bg-[#1D2226] p-4 space-y-1"
+                          >
+                            <div className="font-bold text-[#F5F7F5]">{g.nickname}</div>
+                            <div className="tabular-nums-mono text-xl font-bold text-[#F5B82E]">
+                              {g.value.toLocaleString()}
+                            </div>
+                            <div className="tabular-nums-mono text-xs text-[#1ED760]">
+                              +{g.points} pts
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {state.phase === 'LEADERBOARD' && (
+          <div className="mx-auto w-full max-w-3xl space-y-6">
+            <h1 className="text-4xl font-extrabold">Scoreboard</h1>
+            <div className="divide-y divide-[#2A3137] rounded-2xl border border-[#2A3137] bg-[#14171A]">
+              {state.leaderboard.slice(0, 8).map((entry) => (
+                <div key={entry.player_id} className="flex items-center justify-between px-6 py-4">
+                  <div className="flex items-center gap-5">
+                    <span className="tabular-nums-mono w-10 text-2xl font-extrabold text-[#1ED760]">
+                      #{entry.rank}
+                    </span>
+                    <div>
+                      <div className="text-2xl font-bold">{entry.nickname}</div>
+                      {entry.streak >= 2 && (
+                        <div className="text-xs font-semibold text-[#FF6B2B]">
+                          {entry.streak} in a row
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-5">
+                    {entry.rank_delta !== 0 && (
+                      <span
+                        className={`tabular-nums-mono text-sm font-bold ${
+                          entry.rank_delta > 0 ? 'text-[#1ED760]' : 'text-[#E84545]'
+                        }`}
+                      >
+                        {entry.rank_delta > 0 ? `+${entry.rank_delta}` : entry.rank_delta}
+                      </span>
+                    )}
+                    <span className="tabular-nums-mono text-2xl font-extrabold text-[#F5F7F5]">
+                      {entry.score.toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {state.phase === 'PODIUM' && (
+          <div className="mx-auto w-full max-w-4xl text-center space-y-10">
+            <div className="space-y-2">
+              <Trophy className="mx-auto h-14 w-14 text-[#F5B82E]" aria-hidden="true" />
+              <h1 className="text-5xl font-extrabold">2026 Wrapped Champions</h1>
+            </div>
+
+            <div className="grid gap-6 sm:grid-cols-3 sm:items-end">
+              {[1, 0, 2].map((spot) => {
+                const entry = state.leaderboard[spot];
+                if (!entry) return <div key={spot} />;
+                const isFirst = spot === 0;
+                const badgeColor =
+                  spot === 0 ? 'border-[#F5B82E]' : spot === 1 ? 'border-[#B3BDB8]' : 'border-[#FF6B2B]';
+                return (
+                  <div
+                    key={entry.player_id}
+                    className={`rounded-2xl border-2 ${badgeColor} bg-[#14171A] p-6 space-y-2 ${
+                      isFirst ? 'sm:py-12' : 'sm:py-8'
+                    }`}
+                  >
+                    <div className="tabular-nums-mono text-xl font-bold text-[#8B9690]">
+                      #{entry.rank}
+                    </div>
+                    <div className="text-3xl font-extrabold">{entry.nickname}</div>
+                    <div className="tabular-nums-mono text-2xl font-bold text-[#1ED760]">
+                      {entry.score.toLocaleString()} pts
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </main>
+
+      <SpotifyPlayerDeck
+        track={q?.track ?? null}
+        sdkStatus={spotify.status}
+        sdkMessage={spotify.statusMessage}
+        isPaused={spotify.isPaused}
+        volume={spotify.volume}
+        onActivate={spotify.activate}
+        onPlayTrack={spotify.playTrack}
+        onTogglePlay={spotify.togglePlay}
+        onVolumeChange={spotify.setVolume}
+      />
+    </div>
+  );
+}
