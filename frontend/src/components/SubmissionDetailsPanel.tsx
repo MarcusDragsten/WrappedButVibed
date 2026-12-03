@@ -1,0 +1,592 @@
+import { FormEvent, useEffect, useState } from 'react';
+import { Pencil } from 'lucide-react';
+import { api } from '../api/client';
+import {
+  SOUND_STATUS_CHOICES,
+  type Submission,
+  type SubmissionUpdate,
+} from '../types/models';
+
+interface Props {
+  quizId: string;
+  submission: Submission;
+  editing: boolean;
+  onStartEdit: () => void;
+  onCancelEdit: () => void;
+  onSaved: (updated: Submission) => void;
+}
+
+interface SubmissionDraft {
+  nickname: string;
+  top_songs: string;
+  top_song_play_count: string;
+  intro_track: string;
+  top_artists: string;
+  top_genres: string;
+  minutes_listened: string;
+  listening_age: string;
+  top_album: string;
+  top_podcast: string;
+  sound_status: string;
+  listening_place: string;
+  year_as_book: string;
+  listening_power: string;
+  top_artist_rank_pct: string;
+  audio_twin_location: string;
+  audio_twin_gift_song: string;
+}
+
+function toDraft(s: Submission): SubmissionDraft {
+  return {
+    nickname: s.nickname,
+    top_songs: s.top_songs.join('\n'),
+    top_song_play_count: s.top_song_play_count != null ? String(s.top_song_play_count) : '',
+    intro_track: s.intro_track ?? '',
+    top_artists: s.top_artists.join(', '),
+    top_genres: s.top_genres.join(', '),
+    minutes_listened: s.minutes_listened != null ? String(s.minutes_listened) : '',
+    listening_age: s.listening_age != null ? String(s.listening_age) : '',
+    top_album: s.top_album ?? '',
+    top_podcast: s.top_podcast ?? '',
+    sound_status: s.sound_status ?? '',
+    listening_place: s.listening_place ?? '',
+    year_as_book: s.year_as_book ?? '',
+    listening_power: s.listening_power != null ? String(s.listening_power) : '',
+    top_artist_rank_pct: s.top_artist_rank_pct != null ? String(s.top_artist_rank_pct) : '',
+    audio_twin_location: s.audio_twin_location ?? '',
+    audio_twin_gift_song: s.audio_twin_gift_song ?? '',
+  };
+}
+
+function splitLines(raw: string): string[] {
+  return raw
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 5);
+}
+
+function splitCommaOrLines(raw: string): string[] {
+  return raw
+    .split(/[\n,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 5);
+}
+
+function parseOptionalNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  return Number.isNaN(num) ? null : num;
+}
+
+function DetailItem({
+  label,
+  value,
+  mono = false,
+}: {
+  label: string;
+  value: string | null | undefined;
+  mono?: boolean;
+}) {
+  return (
+    <div className="space-y-0.5">
+      <dt className="text-xs font-medium text-[#8B9690]">{label}</dt>
+      <dd className={`text-sm text-[#F5F7F5] ${mono ? 'tabular-nums-mono' : ''}`}>
+        {value ? value : <span className="text-[#8B9690]">—</span>}
+      </dd>
+    </div>
+  );
+}
+
+const OTHER_SOUND_STATUS = '__other__';
+
+function isCustomSoundStatus(value: string | null | undefined): boolean {
+  return Boolean(value) && !(SOUND_STATUS_CHOICES as readonly string[]).includes(value as string);
+}
+
+const inputCls =
+  'w-full rounded-lg border border-[#3D474F] bg-[#14171A] px-3 py-2 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none';
+const labelCls = 'block text-xs font-medium text-[#B3BDB8] mb-1';
+
+export function SubmissionDetailsPanel({
+  quizId,
+  submission,
+  editing,
+  onStartEdit,
+  onCancelEdit,
+  onSaved,
+}: Props) {
+  const [draft, setDraft] = useState<SubmissionDraft>(() => toDraft(submission));
+  const [soundStatusOther, setSoundStatusOther] = useState<boolean>(() =>
+    isCustomSoundStatus(submission.sound_status)
+  );
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+
+  useEffect(() => {
+    if (editing) {
+      setDraft(toDraft(submission));
+      setSoundStatusOther(isCustomSoundStatus(submission.sound_status));
+      setSaveError('');
+    }
+  }, [editing, submission]);
+
+  const idPrefix = `sub-${submission.id}`;
+
+  async function handleSave(e: FormEvent) {
+    e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setSaveError('');
+
+    const payload: SubmissionUpdate = {
+      nickname: draft.nickname.trim(),
+      top_songs: splitLines(draft.top_songs),
+      top_song_play_count: parseOptionalNumber(draft.top_song_play_count),
+      intro_track: draft.intro_track.trim() || null,
+      top_artists: splitCommaOrLines(draft.top_artists),
+      top_genres: splitCommaOrLines(draft.top_genres),
+      minutes_listened: parseOptionalNumber(draft.minutes_listened),
+      listening_age: parseOptionalNumber(draft.listening_age),
+      top_album: draft.top_album.trim() || null,
+      top_podcast: draft.top_podcast.trim() || null,
+      sound_status: draft.sound_status.trim() || null,
+      listening_place: draft.listening_place.trim() || null,
+      year_as_book: draft.year_as_book.trim() || null,
+      listening_power: parseOptionalNumber(draft.listening_power),
+      top_artist_rank_pct: parseOptionalNumber(draft.top_artist_rank_pct),
+      audio_twin_location: draft.audio_twin_location.trim() || null,
+      audio_twin_gift_song: draft.audio_twin_gift_song.trim() || null,
+    };
+
+    try {
+      const updated = await api.updateSubmission(quizId, submission.id, payload);
+      onSaved(updated);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Could not save submission.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (editing) {
+    return (
+      <form
+        onSubmit={handleSave}
+        className="rounded-xl border border-[#1ED760]/60 bg-[#0B0D0E] p-5 space-y-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2A3137] pb-3">
+          <h3 className="text-sm font-bold text-[#F5F7F5]">
+            Edit Submission — {submission.nickname}
+          </h3>
+          <span className="text-xs text-[#8B9690]">All 17 Wrapped 2026 fields</span>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div>
+            <label htmlFor={`${idPrefix}-nick`} className={labelCls}>
+              Nickname (required)
+            </label>
+            <input
+              id={`${idPrefix}-nick`}
+              required
+              maxLength={40}
+              value={draft.nickname}
+              onChange={(e) => setDraft({ ...draft, nickname: e.target.value })}
+              className={inputCls}
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label htmlFor={`${idPrefix}-songs`} className={labelCls}>
+              Top 5 Songs (one per line, #1 first — Title - Artist)
+            </label>
+            <textarea
+              id={`${idPrefix}-songs`}
+              rows={3}
+              value={draft.top_songs}
+              onChange={(e) => setDraft({ ...draft, top_songs: e.target.value })}
+              placeholder={'Midnight City - M83\nEspresso - Sabrina Carpenter'}
+              className={inputCls}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-plays`} className={labelCls}>
+              #1 Song Play Count
+            </label>
+            <input
+              id={`${idPrefix}-plays`}
+              type="number"
+              min={0}
+              max={100000}
+              value={draft.top_song_play_count}
+              onChange={(e) => setDraft({ ...draft, top_song_play_count: e.target.value })}
+              className={`tabular-nums-mono ${inputCls}`}
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label htmlFor={`${idPrefix}-intro`} className={labelCls}>
+              Intro Track (Title - Artist)
+            </label>
+            <input
+              id={`${idPrefix}-intro`}
+              maxLength={160}
+              value={draft.intro_track}
+              onChange={(e) => setDraft({ ...draft, intro_track: e.target.value })}
+              placeholder="e.g. Midnight City - M83"
+              className={inputCls}
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label htmlFor={`${idPrefix}-artists`} className={labelCls}>
+              Top 5 Artists (comma separated, #1 first)
+            </label>
+            <input
+              id={`${idPrefix}-artists`}
+              value={draft.top_artists}
+              onChange={(e) => setDraft({ ...draft, top_artists: e.target.value })}
+              placeholder="M83, The Weeknd, Daft Punk"
+              className={inputCls}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-genres`} className={labelCls}>
+              Top 5 Genres (comma separated)
+            </label>
+            <input
+              id={`${idPrefix}-genres`}
+              value={draft.top_genres}
+              onChange={(e) => setDraft({ ...draft, top_genres: e.target.value })}
+              placeholder="Synthpop, Indie Rock"
+              className={inputCls}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-minutes`} className={labelCls}>
+              Minutes Listened
+            </label>
+            <input
+              id={`${idPrefix}-minutes`}
+              type="number"
+              min={0}
+              max={527040}
+              value={draft.minutes_listened}
+              onChange={(e) => setDraft({ ...draft, minutes_listened: e.target.value })}
+              className={`tabular-nums-mono ${inputCls}`}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-age`} className={labelCls}>
+              Listening Age 2.0
+            </label>
+            <input
+              id={`${idPrefix}-age`}
+              type="number"
+              min={5}
+              max={120}
+              value={draft.listening_age}
+              onChange={(e) => setDraft({ ...draft, listening_age: e.target.value })}
+              className={`tabular-nums-mono ${inputCls}`}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-album`} className={labelCls}>
+              Top Album
+            </label>
+            <input
+              id={`${idPrefix}-album`}
+              maxLength={160}
+              value={draft.top_album}
+              onChange={(e) => setDraft({ ...draft, top_album: e.target.value })}
+              className={inputCls}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-podcast`} className={labelCls}>
+              Top Podcast
+            </label>
+            <input
+              id={`${idPrefix}-podcast`}
+              maxLength={160}
+              value={draft.top_podcast}
+              onChange={(e) => setDraft({ ...draft, top_podcast: e.target.value })}
+              className={inputCls}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-status`} className={labelCls}>
+              Sound Status
+            </label>
+            <select
+              id={`${idPrefix}-status`}
+              value={soundStatusOther ? OTHER_SOUND_STATUS : draft.sound_status}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === OTHER_SOUND_STATUS) {
+                  setSoundStatusOther(true);
+                  setDraft({ ...draft, sound_status: '' });
+                } else {
+                  setSoundStatusOther(false);
+                  setDraft({ ...draft, sound_status: val });
+                }
+              }}
+              className={inputCls}
+            >
+              <option value="">— None —</option>
+              {SOUND_STATUS_CHOICES.map((choice) => (
+                <option key={choice} value={choice}>
+                  {choice}
+                </option>
+              ))}
+              <option value={OTHER_SOUND_STATUS}>Other (type custom)</option>
+            </select>
+            {soundStatusOther && (
+              <input
+                id={`${idPrefix}-status-custom`}
+                aria-label="Custom Sound Status"
+                maxLength={80}
+                value={draft.sound_status}
+                onChange={(e) => setDraft({ ...draft, sound_status: e.target.value })}
+                placeholder="Type custom Sound Status (e.g. Åpent forhold)"
+                className={`mt-2 ${inputCls}`}
+              />
+            )}
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-place`} className={labelCls}>
+              Listening Place
+            </label>
+            <input
+              id={`${idPrefix}-place`}
+              maxLength={120}
+              value={draft.listening_place}
+              onChange={(e) => setDraft({ ...draft, listening_place: e.target.value })}
+              className={inputCls}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-book`} className={labelCls}>
+              Your Year as a Book
+            </label>
+            <input
+              id={`${idPrefix}-book`}
+              maxLength={160}
+              value={draft.year_as_book}
+              onChange={(e) => setDraft({ ...draft, year_as_book: e.target.value })}
+              className={inputCls}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-power`} className={labelCls}>
+              Listening Power (1–1,000)
+            </label>
+            <input
+              id={`${idPrefix}-power`}
+              type="number"
+              min={1}
+              max={1000}
+              value={draft.listening_power}
+              onChange={(e) => setDraft({ ...draft, listening_power: e.target.value })}
+              className={`tabular-nums-mono ${inputCls}`}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-rank`} className={labelCls}>
+              Top Artist Global Listener %
+            </label>
+            <input
+              id={`${idPrefix}-rank`}
+              type="number"
+              step="any"
+              min={0.001}
+              max={100}
+              value={draft.top_artist_rank_pct}
+              onChange={(e) => setDraft({ ...draft, top_artist_rank_pct: e.target.value })}
+              placeholder="e.g. 0.5"
+              className={`tabular-nums-mono ${inputCls}`}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-twin-loc`} className={labelCls}>
+              Audio Twin Location
+            </label>
+            <input
+              id={`${idPrefix}-twin-loc`}
+              maxLength={120}
+              value={draft.audio_twin_location}
+              onChange={(e) => setDraft({ ...draft, audio_twin_location: e.target.value })}
+              className={inputCls}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-twin-song`} className={labelCls}>
+              Audio Twin Gift Song (Title - Artist)
+            </label>
+            <input
+              id={`${idPrefix}-twin-song`}
+              maxLength={160}
+              value={draft.audio_twin_gift_song}
+              onChange={(e) => setDraft({ ...draft, audio_twin_gift_song: e.target.value })}
+              className={inputCls}
+            />
+          </div>
+        </div>
+
+        {saveError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-[#E84545] bg-[#14171A] px-3.5 py-2.5 text-xs text-[#E84545]"
+          >
+            {saveError}
+          </div>
+        )}
+
+        <div className="flex items-center gap-3 pt-1">
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-lg bg-[#1ED760] px-4 py-2 text-sm font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-50"
+          >
+            {saving ? 'Saving...' : 'Save'}
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onCancelEdit}
+            className="rounded-lg border border-[#3D474F] px-4 py-2 text-sm font-semibold text-[#B3BDB8] hover:border-[#F5F7F5] hover:text-[#F5F7F5] disabled:opacity-50"
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-[#2A3137] bg-[#0B0D0E] p-5 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2A3137] pb-3">
+        <div>
+          <h3 className="text-sm font-bold text-[#F5F7F5]">
+            {submission.nickname} — Wrapped 2026 Details
+          </h3>
+        </div>
+        <button
+          type="button"
+          onClick={onStartEdit}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#3D474F] bg-[#1D2226] px-3 py-1.5 text-xs font-semibold text-[#F5F7F5] hover:border-[#1ED760]"
+        >
+          <Pencil className="h-3.5 w-3.5 text-[#1ED760]" aria-hidden="true" />
+          Edit
+        </button>
+      </div>
+
+      <div className="space-y-4">
+        <div>
+          <h4 className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-[#1ED760]">
+            Top Tracks, Artists &amp; Listening Time
+          </h4>
+          <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="space-y-0.5 sm:col-span-2 lg:col-span-1">
+              <dt className="text-xs font-medium text-[#8B9690]">Top 5 Songs</dt>
+              <dd className="text-sm text-[#F5F7F5]">
+                {submission.top_songs.length > 0 ? (
+                  <ol className="list-decimal list-inside space-y-0.5">
+                    {submission.top_songs.map((song, i) => (
+                      <li key={i} className="text-[#F5F7F5]">
+                        {song}
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <span className="text-[#8B9690]">—</span>
+                )}
+              </dd>
+            </div>
+            <DetailItem
+              label="#1 Song Play Count"
+              value={
+                submission.top_song_play_count != null
+                  ? submission.top_song_play_count.toLocaleString()
+                  : null
+              }
+              mono
+            />
+            <DetailItem label="Intro Track" value={submission.intro_track} />
+            <DetailItem
+              label="Top 5 Artists"
+              value={submission.top_artists.length > 0 ? submission.top_artists.join(', ') : null}
+            />
+            <DetailItem
+              label="Top 5 Genres"
+              value={submission.top_genres.length > 0 ? submission.top_genres.join(', ') : null}
+            />
+            <DetailItem
+              label="Minutes Listened"
+              value={
+                submission.minutes_listened != null
+                  ? submission.minutes_listened.toLocaleString()
+                  : null
+              }
+              mono
+            />
+            <DetailItem
+              label="Listening Age 2.0"
+              value={submission.listening_age != null ? String(submission.listening_age) : null}
+              mono
+            />
+            <DetailItem label="Top Album" value={submission.top_album} />
+            <DetailItem label="Top Podcast" value={submission.top_podcast} />
+          </dl>
+        </div>
+
+        <div className="border-t border-[#2A3137] pt-4">
+          <h4 className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-[#1ED760]">
+            Vibe &amp; Trading Cards
+          </h4>
+          <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <DetailItem label="Sound Status" value={submission.sound_status} />
+            <DetailItem label="Listening Place" value={submission.listening_place} />
+            <DetailItem label="Your Year as a Book" value={submission.year_as_book} />
+            <DetailItem
+              label="Listening Power"
+              value={
+                submission.listening_power != null
+                  ? `${submission.listening_power.toLocaleString()} / 1,000`
+                  : null
+              }
+              mono
+            />
+            <DetailItem
+              label="Top Artist Global Listener %"
+              value={
+                submission.top_artist_rank_pct != null
+                  ? `Top ${submission.top_artist_rank_pct}%`
+                  : null
+              }
+              mono
+            />
+            <DetailItem label="Audio Twin Location" value={submission.audio_twin_location} />
+            <DetailItem label="Audio Twin Gift Song" value={submission.audio_twin_gift_song} />
+          </dl>
+        </div>
+      </div>
+    </div>
+  );
+}

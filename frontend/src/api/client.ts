@@ -6,6 +6,7 @@ import type {
   ScoringConfig,
   SpotifyPlaylist,
   Submission,
+  SubmissionUpdate,
   TrackRef,
 } from '../types/models';
 
@@ -64,7 +65,14 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     let detail = `Request failed (${res.status})`;
     try {
       const body = await res.json();
-      if (typeof body.detail === 'string') detail = body.detail;
+      if (typeof body.detail === 'string') {
+        detail = body.detail;
+      } else if (Array.isArray(body.detail)) {
+        const msgs = body.detail
+          .map((d: { msg?: string }) => d.msg)
+          .filter((m: unknown): m is string => typeof m === 'string');
+        if (msgs.length > 0) detail = msgs.join('; ');
+      }
     } catch {
       // keep fallback detail
     }
@@ -134,6 +142,12 @@ export const api = {
 
   listSubmissions: (quizId: string) =>
     request<Submission[]>(`/api/quizzes/${quizId}/submissions`),
+  updateSubmission: (quizId: string, subId: string, payload: SubmissionUpdate) =>
+    request<Submission>(`/api/quizzes/${quizId}/submissions/${subId}`, {
+      method: 'PATCH',
+      headers: jsonHeaders,
+      body: JSON.stringify(payload),
+    }),
   deleteSubmission: (quizId: string, subId: string) =>
     request<{ ok: boolean }>(`/api/quizzes/${quizId}/submissions/${subId}`, {
       method: 'DELETE',

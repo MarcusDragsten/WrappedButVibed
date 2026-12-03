@@ -189,6 +189,17 @@ export interface LiveGameState {
   };
 }
 
+export const SOUND_STATUS_CHOICES = [
+  'Single',
+  'Married',
+  'Love Triangle',
+  'Open Relationship',
+  'Long-Distance Relationship',
+  "It's Complicated",
+] as const;
+
+export type SubmissionUpdate = Partial<Omit<Submission, 'id' | 'quiz_id' | 'submitted_at'>>;
+
 export const CATEGORY_LABELS: Record<RoundCategory, string> = {
   top_song_mystery: 'Mystery Song & Intro',
   top_artist: 'Top Artist Card',

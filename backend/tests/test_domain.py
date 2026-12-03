@@ -32,7 +32,7 @@ def _sample_submissions() -> list[WrappedSubmission]:
             minutes_listened=42500,
             intro_track="Day One",
             listening_age=29,
-            sound_status="Long Distance Relationship",
+            sound_status="Long-Distance Relationship",
             listening_place="Neon Subway Platform",
             year_as_book="Electric Dreams at 2 AM",
             listening_power=890,

@@ -28,12 +28,12 @@ class GamePhase(StrEnum):
 
 
 SOUND_STATUS_CHOICES = (
-    "Long Distance Relationship",
-    "Love Triangle",
     "Single",
-    "Situationship",
-    "Honeymoon Phase",
-    "Main Character",
+    "Married",
+    "Love Triangle",
+    "Open Relationship",
+    "Long-Distance Relationship",
+    "It's Complicated",
 )
 
 
