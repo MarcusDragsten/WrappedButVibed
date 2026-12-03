@@ -1,4 +1,4 @@
-import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
+import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowDown,
@@ -14,6 +14,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Users,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { QrCodeBox } from '../components/QrCodeBox';
@@ -76,6 +77,7 @@ export function QuizStudioPage() {
 
   // Generator options
   const [maxGen, setMaxGen] = useState(15);
+  const maxGenEdited = useRef(false);
   const [genPlaylistId, setGenPlaylistId] = useState('');
 
   // Question editor + track picker
@@ -108,6 +110,12 @@ export function QuizStudioPage() {
   useEffect(() => {
     loadAll().catch((err: Error) => setError(err.message));
   }, [loadAll]);
+
+  useEffect(() => {
+    if (!maxGenEdited.current && submissions.length > 0) {
+      setMaxGen(Math.min(60, Math.max(15, submissions.length)));
+    }
+  }, [submissions.length]);
 
   const intakeUrl = quiz ? `${window.location.origin}/submit/${quiz.intake_token}` : '';
 
@@ -172,7 +180,7 @@ export function QuizStudioPage() {
     setNotice('');
     try {
       const qs = await api.generateQuestions(quiz.id, {
-        max_questions: maxGen,
+        max_questions: Math.min(60, Math.max(1, maxGen)),
         replace_existing: true,
         playlist_id: genPlaylistId || null,
       });
@@ -318,6 +326,17 @@ export function QuizStudioPage() {
       </div>
     );
   }
+
+  const memberCounts = new Map<string, number>();
+  for (const q of questions) {
+    if (q.subject_nickname) {
+      memberCounts.set(q.subject_nickname, (memberCounts.get(q.subject_nickname) ?? 0) + 1);
+    }
+  }
+  const uniqueMembers = Array.from(new Set(submissions.map((s) => s.nickname)));
+  const coveredMembers = uniqueMembers.filter((nick) => (memberCounts.get(nick) ?? 0) > 0);
+  const uncoveredMembers = uniqueMembers.filter((nick) => (memberCounts.get(nick) ?? 0) === 0);
+  const allCovered = uniqueMembers.length > 0 && uncoveredMembers.length === 0;
 
   return (
     <div className="min-h-screen bg-[#0B0D0E] text-[#F5F7F5]">
@@ -530,9 +549,12 @@ export function QuizStudioPage() {
                   <input
                     type="number"
                     min={3}
-                    max={40}
+                    max={60}
                     value={maxGen}
-                    onChange={(e) => setMaxGen(Number(e.target.value) || 15)}
+                    onChange={(e) => {
+                      maxGenEdited.current = true;
+                      setMaxGen(Number(e.target.value) || 15);
+                    }}
                     aria-label="Number of questions to generate"
                     className="tabular-nums-mono w-20 rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
                   />
@@ -637,6 +659,64 @@ export function QuizStudioPage() {
                 </button>
               </div>
             </div>
+
+            {submissions.length > 0 && (
+              <section
+                aria-label="Team coverage"
+                className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <Users className="h-4 w-4 text-[#1ED760]" aria-hidden="true" />
+                    <span className="text-sm font-semibold text-[#F5F7F5]">Team Coverage</span>
+                    <span className="tabular-nums-mono text-sm text-[#B3BDB8]">
+                      {coveredMembers.length} / {uniqueMembers.length} team members featured
+                    </span>
+                  </div>
+                  {allCovered ? (
+                    <span className="inline-flex items-center gap-1.5 rounded border border-[#1ED760]/40 bg-[#1D2226] px-2.5 py-1 text-xs font-semibold text-[#1ED760]">
+                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      Everyone included
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 rounded border border-[#F5B82E]/50 bg-[#1D2226] px-2.5 py-1 text-xs font-semibold text-[#F5B82E]">
+                      {uncoveredMembers.length} not yet featured
+                    </span>
+                  )}
+                </div>
+
+                {uncoveredMembers.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="mr-1 text-xs font-medium text-[#8B9690]">Missing:</span>
+                    {uncoveredMembers.map((nick) => (
+                      <span
+                        key={nick}
+                        className="rounded border border-[#F5B82E]/50 bg-[#0B0D0E] px-2 py-0.5 text-xs font-medium text-[#F5B82E]"
+                      >
+                        {nick}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {coveredMembers.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-[#2A3137] pt-3">
+                    <span className="mr-1 text-xs font-medium text-[#8B9690]">Featured:</span>
+                    {coveredMembers.map((nick) => (
+                      <span
+                        key={nick}
+                        className="inline-flex items-center gap-1 rounded bg-[#1D2226] px-2 py-0.5 text-xs text-[#B3BDB8]"
+                      >
+                        <span>{nick}</span>
+                        <span className="tabular-nums-mono text-[#1ED760]">
+                          ×{memberCounts.get(nick)}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
 
             {draft && (
               <form

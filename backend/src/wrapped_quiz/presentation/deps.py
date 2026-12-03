@@ -4,7 +4,7 @@ from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from fastapi import Cookie, Depends, HTTPException, Request, status
+from fastapi import Cookie, Depends, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wrapped_quiz.application.game_service import GameManager
@@ -80,7 +80,12 @@ async def _load_host_principal(
 
     access_token: str | None = None
     if row.auth_mode == "spotify" and row.access_token_enc:
-        access_token = cipher.decrypt(row.access_token_enc)
+        try:
+            access_token = cipher.decrypt(row.access_token_enc)
+        except ValueError:
+            await db_session.delete(row)
+            await db_session.commit()
+            return None
         now = datetime.now(UTC)
         expires_at = row.token_expires_at
         if expires_at is not None:
@@ -88,7 +93,12 @@ async def _load_host_principal(
                 expires_at = expires_at.replace(tzinfo=UTC)
             # Refresh proactively 5 minutes before Spotify's 60-minute expiry
             if expires_at <= now + timedelta(minutes=5) and row.refresh_token_enc:
-                refresh_tok = cipher.decrypt(row.refresh_token_enc)
+                try:
+                    refresh_tok = cipher.decrypt(row.refresh_token_enc)
+                except ValueError:
+                    await db_session.delete(row)
+                    await db_session.commit()
+                    return None
                 try:
                     refreshed = await spotify.refresh_access_token(refresh_tok)
                     access_token = refreshed["access_token"]
@@ -112,12 +122,16 @@ async def _load_host_principal(
 
 
 async def get_optional_host(
+    response: Response,
     wbv_session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
     db_session: AsyncSession = Depends(get_db_session),
     cipher: TokenCipher = Depends(get_cipher),
     spotify: SpotifyClient = Depends(get_spotify_client),
 ) -> HostPrincipal | None:
-    return await _load_host_principal(wbv_session, db_session, cipher, spotify)
+    principal = await _load_host_principal(wbv_session, db_session, cipher, spotify)
+    if wbv_session and principal is None:
+        response.delete_cookie(SESSION_COOKIE, path="/")
+    return principal
 
 
 async def require_host(
