@@ -446,7 +446,7 @@ export function IntakePage() {
                   <input
                     id="in-rank"
                     type="number"
-                    step="0.01"
+                    step="any"
                     min={0.001}
                     max={100}
                     value={topArtistRankPct}

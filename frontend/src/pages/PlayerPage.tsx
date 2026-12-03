@@ -262,6 +262,7 @@ export function PlayerPage() {
                 />
                 <input
                   type="number"
+                  step="any"
                   value={numericGuess}
                   onChange={(e) => setNumericGuess(Number(e.target.value))}
                   aria-label="Exact numeric guess"

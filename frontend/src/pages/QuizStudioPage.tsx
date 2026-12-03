@@ -836,6 +836,7 @@ export function QuizStudioPage() {
                       <input
                         id="q-num"
                         type="number"
+                        step="any"
                         required
                         value={draft.correct_numeric_value ?? ''}
                         onChange={(e) =>
@@ -863,6 +864,7 @@ export function QuizStudioPage() {
                       <input
                         id="q-min"
                         type="number"
+                        step="any"
                         value={draft.numeric_min ?? ''}
                         onChange={(e) =>
                           setDraft({
@@ -880,6 +882,7 @@ export function QuizStudioPage() {
                       <input
                         id="q-max"
                         type="number"
+                        step="any"
                         value={draft.numeric_max ?? ''}
                         onChange={(e) =>
                           setDraft({
