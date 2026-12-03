@@ -149,9 +149,13 @@ async def spotify_callback(
     if oauth_row is None:
         return RedirectResponse(url=f"{dest_base}/host?auth_error=invalid_state")
 
-    code_verifier = cipher.decrypt(oauth_row.code_verifier_enc)
     await db_session.execute(delete(OAuthStateORM).where(OAuthStateORM.state == state))
     await db_session.commit()
+
+    try:
+        code_verifier = cipher.decrypt(oauth_row.code_verifier_enc)
+    except ValueError:
+        return RedirectResponse(url=f"{dest_base}/host?auth_error=invalid_state")
 
     try:
         tokens = await spotify.exchange_code(code, code_verifier)

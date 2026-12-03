@@ -253,7 +253,7 @@ class QuestionResponseSchema(QuestionInputSchema):
 
 
 class GenerateQuestionsSchema(BaseModel):
-    max_questions: int = Field(default=15, ge=1, le=50)
+    max_questions: int = Field(default=15, ge=1, le=60)
     replace_existing: bool = True
     playlist_id: str | None = None
     seed: int | None = None

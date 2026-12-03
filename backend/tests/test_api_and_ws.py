@@ -1,18 +1,22 @@
 from __future__ import annotations
 
+import asyncio
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from wrapped_quiz.infrastructure.config import Settings
+from wrapped_quiz.infrastructure.db import HostSessionORM, OAuthStateORM
+from wrapped_quiz.infrastructure.security import TokenCipher
 from wrapped_quiz.presentation.app import create_app
 
 
-def _make_app(tmp_path: Path):
+def _make_app(tmp_path: Path, *, app_secret: str = "test-secret-key-for-unit-tests-only"):
     db_file = tmp_path / "test_wrapped.db"
     cfg = Settings(
         database_url=f"sqlite+aiosqlite:///{db_file}",
-        app_secret="test-secret-key-for-unit-tests-only",
+        app_secret=app_secret,
         dev_host_passphrase="secret-pass",
         spotify_client_id="",
     )
@@ -172,3 +176,64 @@ def test_full_quiz_lifecycle_and_websocket_game_flow(tmp_path: Path) -> None:
         assert pr.status_code == 200
         assert pr.json()["deleted"] == 2
         assert client.get(f"/api/quizzes/{quiz_id}/submissions").json() == []
+
+
+def test_rotated_app_secret_logs_out_cleanly_and_clears_stale_session(tmp_path: Path) -> None:
+    old_cipher = TokenCipher("old-app-secret")
+
+    # Seed a Spotify session + OAuth state encrypted under the old secret
+    app_v1 = _make_app(tmp_path, app_secret="old-app-secret")
+    with TestClient(app_v1):
+        async def _seed() -> None:
+            async with app_v1.state.db.session_factory() as s:
+                s.add(
+                    HostSessionORM(
+                        id="stale-session-id",
+                        host_id="spotify:user1",
+                        display_name="Spotify Host",
+                        auth_mode="spotify",
+                        access_token_enc=old_cipher.encrypt("access-tok"),
+                        refresh_token_enc=old_cipher.encrypt("refresh-tok"),
+                        token_expires_at=datetime.now(UTC) + timedelta(hours=1),
+                        created_at=datetime.now(UTC),
+                    )
+                )
+                s.add(
+                    OAuthStateORM(
+                        state="stale-oauth-state",
+                        code_verifier_enc=old_cipher.encrypt("pkce-verifier"),
+                        created_at=datetime.now(UTC),
+                    )
+                )
+                await s.commit()
+
+        asyncio.run(_seed())
+
+    # Restart app with a rotated APP_SECRET
+    app_v2 = _make_app(tmp_path, app_secret="new-rotated-app-secret")
+    with TestClient(app_v2) as client:
+        client.cookies.set("wbv_session", "stale-session-id")
+        r = client.get("/api/auth/me")
+        assert r.status_code == 200
+        assert r.json()["authenticated"] is False
+        assert r.json()["host"] is None
+        # Stale cookie should be cleared in response
+        set_cookie = r.headers.get("set-cookie", "")
+        assert "wbv_session=" in set_cookie and "Max-Age=0" in set_cookie
+
+        # Stale DB row should have been deleted
+        async def _session_exists() -> bool:
+            async with app_v2.state.db.session_factory() as s:
+                return await s.get(HostSessionORM, "stale-session-id") is not None
+
+        assert asyncio.run(_session_exists()) is False
+
+        # OAuth callback with undecryptable state redirects cleanly instead of 500
+        cb = client.get(
+            "/api/auth/spotify/callback",
+            params={"code": "abc", "state": "stale-oauth-state"},
+            follow_redirects=False,
+        )
+        assert cb.status_code in (302, 307)
+        assert "auth_error=invalid_state" in cb.headers["location"]
+

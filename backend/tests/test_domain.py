@@ -134,6 +134,92 @@ def test_quiz_generator_requires_at_least_two_submissions() -> None:
         QuizGenerator().generate("q1", _sample_submissions()[:1])
 
 
+def test_quiz_generator_covers_all_25_team_members() -> None:
+    subs = [
+        WrappedSubmission(
+            id=f"s{i}",
+            quiz_id="q1",
+            nickname=f"Member {i:02d}",
+            top_songs=[f"Song {i}", f"Alt Song {i}"],
+            top_artists=[f"Artist {i}", "Shared Pop Star"],
+            top_genres=[f"Genre {i}", "Indie Pop"],
+            minutes_listened=20000 + i * 1500,
+            listening_age=20 + i,
+            sound_status=f"Status {i}" if i % 3 == 0 else None,
+            listening_power=500 + i * 15,
+        )
+        for i in range(25)
+    ]
+    all_nicks = {s.nickname for s in subs}
+
+    for count in (25, 30):
+        questions = QuizGenerator().generate("q1", subs, max_questions=count, seed=99)
+        assert len(questions) == count
+        covered = {q.subject_nickname for q in questions if q.subject_nickname}
+        assert covered == all_nicks
+        assert len({q.category for q in questions}) == 5
+        assert [q.position for q in questions] == list(range(count))
+        for q in questions:
+            q.validate()
+
+
+def test_quiz_generator_fallback_covers_colliding_top_song_and_artist() -> None:
+    subs = [
+        WrappedSubmission(
+            id="s1",
+            quiz_id="q1",
+            nickname="Alice",
+            top_songs=["Espresso", "Alice B-Side"],
+            top_artists=["Sabrina Carpenter"],
+        ),
+        WrappedSubmission(
+            id="s2",
+            quiz_id="q1",
+            nickname="Bob",
+            top_songs=["Espresso"],
+            top_artists=["Sabrina Carpenter"],
+            top_album="Short n Sweet Deluxe",
+        ),
+        WrappedSubmission(
+            id="s3",
+            quiz_id="q1",
+            nickname="Charlie",
+            top_songs=["Espresso"],
+            top_artists=["Sabrina Carpenter"],
+            top_podcast="Tech Talk Daily",
+        ),
+        WrappedSubmission(
+            id="s4",
+            quiz_id="q1",
+            nickname="Dana",
+            top_songs=["Espresso"],
+            top_artists=["Sabrina Carpenter"],
+            top_genres=["Hyperpop"],
+        ),
+        # Eve has exact same #1 song and #1 artist and no extra fields -> reverse MC fallback
+        WrappedSubmission(
+            id="s5",
+            quiz_id="q1",
+            nickname="Eve",
+            top_songs=["Espresso"],
+            top_artists=["Sabrina Carpenter"],
+        ),
+        WrappedSubmission(
+            id="s6",
+            quiz_id="q1",
+            nickname="Frank",
+            top_songs=["Midnight City"],
+            top_artists=["M83"],
+        ),
+    ]
+    questions = QuizGenerator().generate("q1", subs, max_questions=6, seed=7)
+    assert len(questions) == 6
+    covered = {q.subject_nickname for q in questions if q.subject_nickname}
+    assert covered == {"Alice", "Bob", "Charlie", "Dana", "Eve", "Frank"}
+    for q in questions:
+        q.validate()
+
+
 def test_scoring_multiple_choice_speed_bonus_and_toggle() -> None:
     q = Question(
         id="q1",

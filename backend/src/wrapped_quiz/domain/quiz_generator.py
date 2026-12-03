@@ -84,7 +84,8 @@ class QuizGenerator:
         for bucket in buckets.values():
             rng.shuffle(bucket)
 
-        # Round-robin across the 5 categories so every quiz has variety
+        self._add_fallback_candidates(quiz_id, submissions, nicknames, tracks, buckets, rng)
+
         order = [
             RoundCategory.TOP_SONG_MYSTERY,
             RoundCategory.TOP_ARTIST,
@@ -93,14 +94,383 @@ class QuizGenerator:
             RoundCategory.SUPERLATIVES_GENRES,
         ]
         selected: list[Question] = []
-        while len(selected) < max_questions and any(buckets.values()):
-            for cat in order:
-                if buckets[cat] and len(selected) < max_questions:
-                    selected.append(buckets[cat].pop(0))
+        cat_counts: Counter[RoundCategory] = Counter()
+        member_counts: Counter[str] = Counter()
 
-        for pos, q in enumerate(selected):
+        # Pass 1: feature every submitted member at least once, balancing categories
+        uncovered = list(dict.fromkeys(nicknames))
+        rng.shuffle(uncovered)
+        for nick in uncovered:
+            if len(selected) >= max_questions:
+                break
+            eligible_cats = [
+                cat for cat in order if any(q.subject_nickname == nick for q in buckets[cat])
+            ]
+            if not eligible_cats:
+                continue
+            best_cat = min(eligible_cats, key=lambda c: (cat_counts[c], rng.random()))
+            bucket = buckets[best_cat]
+            pick_idx = next(i for i, q in enumerate(bucket) if q.subject_nickname == nick)
+            chosen = bucket.pop(pick_idx)
+            selected.append(chosen)
+            cat_counts[best_cat] += 1
+            member_counts[nick] += 1
+
+        # Pass 2: fill remaining slots by rotating categories, favoring group superlatives
+        # and least-featured members
+        while len(selected) < max_questions and any(buckets.values()):
+            non_empty = [cat for cat in order if buckets[cat]]
+            best_cat = min(non_empty, key=lambda c: (cat_counts[c], order.index(c)))
+            bucket = buckets[best_cat]
+            pick_idx = min(
+                range(len(bucket)),
+                key=lambda i: (
+                    -1
+                    if bucket[i].subject_nickname is None
+                    else member_counts[bucket[i].subject_nickname]
+                ),
+            )
+            chosen = bucket.pop(pick_idx)
+            selected.append(chosen)
+            cat_counts[best_cat] += 1
+            if chosen.subject_nickname:
+                member_counts[chosen.subject_nickname] += 1
+
+        ordered = self._interleave(selected, rng)
+        for pos, q in enumerate(ordered):
             q.position = pos
-        return selected
+        return ordered
+
+    def _interleave(self, questions: list[Question], rng: random.Random) -> list[Question]:
+        pool = list(questions)
+        rng.shuffle(pool)
+        ordered: list[Question] = []
+        while pool:
+            if not ordered:
+                ordered.append(pool.pop(0))
+                continue
+            prev = ordered[-1]
+            pick_idx = next(
+                (
+                    i
+                    for i, q in enumerate(pool)
+                    if q.category != prev.category
+                    and (
+                        q.subject_nickname is None
+                        or q.subject_nickname != prev.subject_nickname
+                    )
+                ),
+                None,
+            )
+            if pick_idx is None:
+                pick_idx = next(
+                    (
+                        i
+                        for i, q in enumerate(pool)
+                        if q.subject_nickname is None
+                        or q.subject_nickname != prev.subject_nickname
+                    ),
+                    None,
+                )
+            if pick_idx is None:
+                pick_idx = next(
+                    (i for i, q in enumerate(pool) if q.category != prev.category),
+                    0,
+                )
+            ordered.append(pool.pop(pick_idx))
+        return ordered
+
+    def _add_fallback_candidates(
+        self,
+        quiz_id: str,
+        submissions: list[WrappedSubmission],
+        nicknames: list[str],
+        tracks: list[TrackRef],
+        buckets: dict[RoundCategory, list[Question]],
+        rng: random.Random,
+    ) -> None:
+        covered = {
+            q.subject_nickname
+            for bucket in buckets.values()
+            for q in bucket
+            if q.subject_nickname
+        }
+        missing = [s for s in submissions if s.nickname not in covered]
+        if not missing:
+            return
+
+        all_song_counts = Counter(
+            _norm(song) for s in submissions for song in s.top_songs if _norm(song)
+        )
+        all_artist_counts = Counter(
+            _norm(art) for s in submissions for art in s.top_artists if _norm(art)
+        )
+        album_counts = Counter(
+            _norm(s.top_album) for s in submissions if s.top_album and _norm(s.top_album)
+        )
+        podcast_counts = Counter(
+            _norm(s.top_podcast) for s in submissions if s.top_podcast and _norm(s.top_podcast)
+        )
+        genre_counts = Counter(
+            _norm(g) for s in submissions for g in s.top_genres if _norm(g)
+        )
+        gift_counts = Counter(
+            _norm(s.audio_twin_gift_song)
+            for s in submissions
+            if s.audio_twin_gift_song and _norm(s.audio_twin_gift_song)
+        )
+
+        # Deduplicated pools for reverse multiple-choice fallbacks when all stats collide
+        song_pool = list(
+            {_norm(song): song for s in submissions for song in s.top_songs if _norm(song)}.values()
+        )
+        artist_pool = list(
+            {_norm(art): art for s in submissions for art in s.top_artists if _norm(art)}.values()
+        )
+        genre_pool = list(
+            {_norm(g): g for s in submissions for g in s.top_genres if _norm(g)}.values()
+        )
+
+        for sub in missing:
+            q = self._build_fallback_for_member(
+                quiz_id=quiz_id,
+                sub=sub,
+                nicknames=nicknames,
+                tracks=tracks,
+                all_song_counts=all_song_counts,
+                all_artist_counts=all_artist_counts,
+                album_counts=album_counts,
+                podcast_counts=podcast_counts,
+                genre_counts=genre_counts,
+                gift_counts=gift_counts,
+                song_pool=song_pool,
+                artist_pool=artist_pool,
+                genre_pool=genre_pool,
+                rng=rng,
+            )
+            if q is not None:
+                buckets[q.category].append(q)
+
+    def _build_fallback_for_member(
+        self,
+        *,
+        quiz_id: str,
+        sub: WrappedSubmission,
+        nicknames: list[str],
+        tracks: list[TrackRef],
+        all_song_counts: Counter[str],
+        all_artist_counts: Counter[str],
+        album_counts: Counter[str],
+        podcast_counts: Counter[str],
+        genre_counts: Counter[str],
+        gift_counts: Counter[str],
+        song_pool: list[str],
+        artist_pool: list[str],
+        genre_pool: list[str],
+        rng: random.Random,
+    ) -> Question | None:
+        for song in sub.top_songs[1:]:
+            if _norm(song) and all_song_counts[_norm(song)] == 1:
+                matched = _match_track(song, tracks)
+                opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
+                return Question(
+                    id=str(uuid.uuid4()),
+                    quiz_id=quiz_id,
+                    position=0,
+                    category=RoundCategory.TOP_SONG_MYSTERY,
+                    kind=QuestionKind.MULTIPLE_CHOICE,
+                    prompt="Whose 2026 Top 5 Songs included this track?",
+                    subtitle="Track masked until reveal."
+                    if matched
+                    else f'Top 5 Track: "{song}"',
+                    options=opts,
+                    correct_option_index=correct_idx,
+                    reveal_detail=f"{sub.nickname}'s Top 5 Song: {song}",
+                    spoiler_shield=True,
+                    track=matched,
+                    subject_nickname=sub.nickname,
+                )
+
+        for artist in sub.top_artists[1:]:
+            if _norm(artist) and all_artist_counts[_norm(artist)] == 1:
+                opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
+                return Question(
+                    id=str(uuid.uuid4()),
+                    quiz_id=quiz_id,
+                    position=0,
+                    category=RoundCategory.TOP_ARTIST,
+                    kind=QuestionKind.MULTIPLE_CHOICE,
+                    prompt=f'Who had "{artist}" in their Top 5 Artists of 2026?',
+                    subtitle="Top 5 Artists",
+                    options=opts,
+                    correct_option_index=correct_idx,
+                    reveal_detail=f"{sub.nickname}'s Top 5 Artist: {artist}",
+                    subject_nickname=sub.nickname,
+                )
+
+        if sub.top_album and album_counts[_norm(sub.top_album)] == 1:
+            opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
+            return Question(
+                id=str(uuid.uuid4()),
+                quiz_id=quiz_id,
+                position=0,
+                category=RoundCategory.VIBE_CARDS,
+                kind=QuestionKind.MULTIPLE_CHOICE,
+                prompt=f'Whose #1 Album of 2026 was "{sub.top_album}"?',
+                subtitle="Top Album",
+                options=opts,
+                correct_option_index=correct_idx,
+                reveal_detail=f"{sub.nickname}'s Top Album: {sub.top_album}",
+                subject_nickname=sub.nickname,
+            )
+
+        if sub.top_podcast and podcast_counts[_norm(sub.top_podcast)] == 1:
+            opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
+            return Question(
+                id=str(uuid.uuid4()),
+                quiz_id=quiz_id,
+                position=0,
+                category=RoundCategory.VIBE_CARDS,
+                kind=QuestionKind.MULTIPLE_CHOICE,
+                prompt=f'Whose #1 Podcast of 2026 was "{sub.top_podcast}"?',
+                subtitle="Top Podcast",
+                options=opts,
+                correct_option_index=correct_idx,
+                reveal_detail=f"{sub.nickname}'s Top Podcast: {sub.top_podcast}",
+                subject_nickname=sub.nickname,
+            )
+
+        for genre in sub.top_genres:
+            if _norm(genre) and genre_counts[_norm(genre)] == 1:
+                opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
+                return Question(
+                    id=str(uuid.uuid4()),
+                    quiz_id=quiz_id,
+                    position=0,
+                    category=RoundCategory.SUPERLATIVES_GENRES,
+                    kind=QuestionKind.MULTIPLE_CHOICE,
+                    prompt=f'Who was the ONLY person with "{genre}" in their Top 5 Genres?',
+                    subtitle="Rarest Genre",
+                    options=opts,
+                    correct_option_index=correct_idx,
+                    reveal_detail=f"{sub.nickname} kept {genre} alive solo.",
+                    subject_nickname=sub.nickname,
+                )
+
+        if sub.audio_twin_gift_song and gift_counts[_norm(sub.audio_twin_gift_song)] == 1:
+            matched = _match_track(sub.audio_twin_gift_song, tracks)
+            opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
+            return Question(
+                id=str(uuid.uuid4()),
+                quiz_id=quiz_id,
+                position=0,
+                category=RoundCategory.VIBE_CARDS,
+                kind=QuestionKind.MULTIPLE_CHOICE,
+                prompt=f'Whose 2026 Audio Twin gifted them "{sub.audio_twin_gift_song}"?',
+                subtitle="Wrapped 2026 Audio Twin",
+                options=opts,
+                correct_option_index=correct_idx,
+                reveal_detail=f"{sub.nickname}'s Audio Twin gift: {sub.audio_twin_gift_song}",
+                track=matched,
+                subject_nickname=sub.nickname,
+            )
+
+        if sub.top_song_play_count is not None:
+            plays = sub.top_song_play_count
+            return Question(
+                id=str(uuid.uuid4()),
+                quiz_id=quiz_id,
+                position=0,
+                category=RoundCategory.MINUTES_AND_AGE,
+                kind=QuestionKind.NUMERIC_GUESS,
+                prompt=f"How many times did {sub.nickname} stream their #1 song in 2026?",
+                subtitle="Closest guess wins big points",
+                correct_numeric_value=float(plays),
+                numeric_unit="streams",
+                numeric_min=0.0,
+                numeric_max=float(max(100, int(plays * 1.6))),
+                reveal_detail=f"{sub.nickname} streamed their #1 song {plays:,} times.",
+                subject_nickname=sub.nickname,
+            )
+
+        if sub.listening_power is not None:
+            power = sub.listening_power
+            return Question(
+                id=str(uuid.uuid4()),
+                quiz_id=quiz_id,
+                position=0,
+                category=RoundCategory.MINUTES_AND_AGE,
+                kind=QuestionKind.NUMERIC_GUESS,
+                prompt=f"What was {sub.nickname}'s Top Artist Listening Power (out of 1,000)?",
+                subtitle="Top Artist Trading Card",
+                correct_numeric_value=float(power),
+                numeric_unit="power",
+                numeric_min=1.0,
+                numeric_max=1000.0,
+                reveal_detail=f"{sub.nickname} hit {power}/1,000 Listening Power.",
+                subject_nickname=sub.nickname,
+            )
+
+        # Last-resort reverse multiple-choice when a member's stats all collided with others
+        if sub.top_songs:
+            song = sub.top_songs[0]
+            other_songs = [s for s in song_pool if _norm(s) != _norm(song)]
+            if other_songs:
+                opts, correct_idx = _pick_options(song, other_songs, rng)
+                return Question(
+                    id=str(uuid.uuid4()),
+                    quiz_id=quiz_id,
+                    position=0,
+                    category=RoundCategory.TOP_SONG_MYSTERY,
+                    kind=QuestionKind.MULTIPLE_CHOICE,
+                    prompt=f"What was {sub.nickname}'s #1 Song of 2026?",
+                    subtitle="Pick the right #1 track",
+                    options=opts,
+                    correct_option_index=correct_idx,
+                    reveal_detail=f"{sub.nickname}'s #1 Song: {song}",
+                    subject_nickname=sub.nickname,
+                )
+
+        if sub.top_artists:
+            artist = sub.top_artists[0]
+            other_artists = [a for a in artist_pool if _norm(a) != _norm(artist)]
+            if other_artists:
+                opts, correct_idx = _pick_options(artist, other_artists, rng)
+                return Question(
+                    id=str(uuid.uuid4()),
+                    quiz_id=quiz_id,
+                    position=0,
+                    category=RoundCategory.TOP_ARTIST,
+                    kind=QuestionKind.MULTIPLE_CHOICE,
+                    prompt=f"Who was {sub.nickname}'s #1 Artist of 2026?",
+                    subtitle="Top Artist Trading Card",
+                    options=opts,
+                    correct_option_index=correct_idx,
+                    reveal_detail=f"{sub.nickname}'s #1 Artist: {artist}",
+                    subject_nickname=sub.nickname,
+                )
+
+        if sub.top_genres:
+            genre = sub.top_genres[0]
+            sub_genre_norms = {_norm(g) for g in sub.top_genres}
+            other_genres = [g for g in genre_pool if _norm(g) not in sub_genre_norms]
+            if other_genres:
+                opts, correct_idx = _pick_options(genre, other_genres, rng)
+                return Question(
+                    id=str(uuid.uuid4()),
+                    quiz_id=quiz_id,
+                    position=0,
+                    category=RoundCategory.SUPERLATIVES_GENRES,
+                    kind=QuestionKind.MULTIPLE_CHOICE,
+                    prompt=f"Which genre made {sub.nickname}'s 2026 Top 5?",
+                    subtitle="Top 5 Genres",
+                    options=opts,
+                    correct_option_index=correct_idx,
+                    reveal_detail=f"{sub.nickname} had {genre} in their Top 5 Genres.",
+                    subject_nickname=sub.nickname,
+                )
+
+        return None
 
     def _build_song_rounds(
         self,
@@ -217,11 +587,12 @@ class QuizGenerator:
         minutes_subs = [s for s in submissions if s.minutes_listened is not None]
         if minutes_subs:
             all_mins = [s.minutes_listened or 0 for s in minutes_subs]
+            mins_counts = Counter(all_mins)
             lo = max(0, int(min(all_mins) * 0.5))
             hi = max(10000, int(max(all_mins) * 1.4))
             for idx, sub in enumerate(minutes_subs):
                 mins = sub.minutes_listened or 0
-                if idx % 2 == 0:
+                if idx % 2 == 0 or mins_counts[mins] != 1:
                     questions.append(
                         Question(
                             id=str(uuid.uuid4()),
@@ -263,7 +634,7 @@ class QuizGenerator:
         age_counts = Counter(s.listening_age for s in age_subs)
         for idx, sub in enumerate(age_subs):
             age = sub.listening_age or 25
-            if idx % 2 == 0:
+            if idx % 2 == 0 or age_counts[age] != 1:
                 questions.append(
                     Question(
                         id=str(uuid.uuid4()),
@@ -281,7 +652,7 @@ class QuizGenerator:
                         subject_nickname=sub.nickname,
                     )
                 )
-            elif age_counts[age] == 1:
+            else:
                 opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
                 questions.append(
                     Question(
