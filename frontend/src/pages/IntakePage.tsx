@@ -170,14 +170,14 @@ export function IntakePage() {
               <div className="grid gap-5 sm:grid-cols-2">
                 <div className="sm:col-span-2">
                   <label htmlFor="in-songs" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Top 5 Songs (comma or newline separated, #1 first)
+                    Top 5 Songs — include title and artist (one per line or comma-separated, #1 first)
                   </label>
                   <textarea
                     id="in-songs"
-                    rows={2}
+                    rows={3}
                     value={topSongs}
                     onChange={(e) => setTopSongs(e.target.value)}
-                    placeholder="Midnight City, Espresso, Blinding Lights"
+                    placeholder={`Midnight City - M83\nEspresso - Sabrina Carpenter\nBlinding Lights - The Weeknd`}
                     className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-3 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
                   />
                 </div>
@@ -198,13 +198,13 @@ export function IntakePage() {
                 </div>
                 <div>
                   <label htmlFor="in-intro" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Intro Track (first song of 2026)
+                    Intro Track (first song of 2026 — title and artist)
                   </label>
                   <input
                     id="in-intro"
                     value={introTrack}
                     onChange={(e) => setIntroTrack(e.target.value)}
-                    placeholder="First track you played in 2026"
+                    placeholder="e.g. Midnight City - M83"
                     className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
                   />
                 </div>
@@ -288,7 +288,13 @@ export function IntakePage() {
             </section>
 
             <section className="rounded-xl border border-[#2A3137] bg-[#14171A] p-6 space-y-5">
-              <h2 className="text-xl font-bold">Wrapped 2026 Vibe &amp; Trading Cards</h2>
+              <div>
+                <h2 className="text-xl font-bold">Wrapped 2026 Vibe &amp; Trading Cards</h2>
+                <p className="mt-1 text-xs text-[#8B9690]">
+                  Not everyone gets every Wrapped 2026 card — skip any that didn&apos;t appear in
+                  your Wrapped.
+                </p>
+              </div>
               <div className="grid gap-5 sm:grid-cols-2">
                 <div>
                   <label htmlFor="in-status" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
@@ -322,7 +328,7 @@ export function IntakePage() {
                 </div>
                 <div className="sm:col-span-2">
                   <label htmlFor="in-book" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Your Year as a Book (Title)
+                    Your Year as a Book (Title — optional)
                   </label>
                   <input
                     id="in-book"
@@ -331,6 +337,10 @@ export function IntakePage() {
                     placeholder="e.g. Electric Dreams at 2 AM"
                     className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
                   />
+                  <p className="mt-1 text-xs text-[#8B9690]">
+                    Only appears if you listened to audiobooks on Spotify — leave blank if you
+                    didn&apos;t get this card.
+                  </p>
                 </div>
                 <div>
                   <label htmlFor="in-power" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
@@ -377,13 +387,13 @@ export function IntakePage() {
                 </div>
                 <div>
                   <label htmlFor="in-twin-song" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Audio Twin Gift Song
+                    Audio Twin Gift Song (title and artist)
                   </label>
                   <input
                     id="in-twin-song"
                     value={audioTwinGiftSong}
                     onChange={(e) => setAudioTwinGiftSong(e.target.value)}
-                    placeholder="Song your Audio Twin shared"
+                    placeholder="e.g. Starlight - Muse"
                     className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
                   />
                 </div>

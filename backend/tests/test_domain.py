@@ -15,7 +15,7 @@ from wrapped_quiz.domain.entities import (
     TrackRef,
     WrappedSubmission,
 )
-from wrapped_quiz.domain.quiz_generator import QuizGenerator
+from wrapped_quiz.domain.quiz_generator import QuizGenerator, _match_track
 from wrapped_quiz.domain.scoring import ScoringEngine
 
 
@@ -127,6 +127,27 @@ def test_quiz_generator_covers_all_five_categories_and_matches_tracks() -> None:
         q.validate()
         if q.kind == QuestionKind.MULTIPLE_CHOICE:
             assert len(set(q.options)) == len(q.options)
+
+
+def test_match_track_disambiguates_title_and_artist() -> None:
+    lionel = TrackRef(uri="spotify:track:lionel", name="Hello", artist="Lionel Richie")
+    adele = TrackRef(uri="spotify:track:adele", name="Hello", artist="Adele")
+    halestorm = TrackRef(uri="spotify:track:hale", name="Get Lucky", artist="Halestorm")
+    daft = TrackRef(
+        uri="spotify:track:daft",
+        name="Get Lucky (Radio Edit)",
+        artist="Daft Punk, Pharrell Williams",
+    )
+    beatles = TrackRef(uri="spotify:track:beatles", name="Hello Goodbye", artist="The Beatles")
+    tracks = [beatles, lionel, adele, halestorm, daft]
+
+    assert _match_track("Hello - Adele", tracks) == adele
+    assert _match_track("Adele - Hello", tracks) == adele
+    assert _match_track("Hello by Adele", tracks) == adele
+    assert _match_track("Get Lucky - Daft Punk", tracks) == daft
+    # Falls back to exact track title when artist is omitted or not in the playlist
+    assert _match_track("Hello", tracks) == lionel
+    assert _match_track("Hello - Unknown Cover", tracks) == lionel
 
 
 def test_quiz_generator_requires_at_least_two_submissions() -> None:

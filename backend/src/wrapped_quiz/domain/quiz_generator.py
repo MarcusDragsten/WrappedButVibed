@@ -18,16 +18,60 @@ def _norm(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
 
 
+def _has_phrase(part: str, text: str) -> bool:
+    return bool(part and text) and f" {part} " in f" {text} "
+
+
 def _match_track(song_text: str | None, tracks: list[TrackRef]) -> TrackRef | None:
     if not song_text or not tracks:
         return None
     needle = _norm(song_text)
     if not needle:
         return None
+
+    parts = [
+        _norm(p)
+        for p in re.split(
+            r"\s+[-–—]\s+|\s+by\s+", song_text.strip(), maxsplit=1, flags=re.IGNORECASE
+        )
+    ]
+    pair = (parts[0], parts[1]) if len(parts) == 2 and parts[0] and parts[1] else None
+
+    # Prefer matches that agree on both title and artist before falling back to title-only.
+    for t in tracks:
+        t_name, t_artist = _norm(t.name), _norm(t.artist)
+        if t_name and t_artist and needle in (
+            _norm(f"{t.name} {t.artist}"),
+            _norm(f"{t.artist} {t.name}"),
+        ):
+            return t
+
+    for t in tracks:
+        t_name, t_artist = _norm(t.name), _norm(t.artist)
+        if not (t_name and t_artist):
+            continue
+        if _has_phrase(t_name, needle) and _has_phrase(t_artist, needle):
+            return t
+        if pair:
+            a, b = pair
+            if (
+                (_has_phrase(a, t_name) or _has_phrase(t_name, a))
+                and (_has_phrase(b, t_artist) or _has_phrase(t_artist, b))
+            ) or (
+                (_has_phrase(b, t_name) or _has_phrase(t_name, b))
+                and (_has_phrase(a, t_artist) or _has_phrase(t_artist, a))
+            ):
+                return t
+
+    for t in tracks:
+        t_name = _norm(t.name)
+        if t_name and (needle == t_name or (pair and t_name in pair)):
+            return t
+
     for t in tracks:
         t_name = _norm(t.name)
         t_full = _norm(f"{t.name} {t.artist}")
-        if needle == t_name or needle in t_full or t_name in needle:
+        if (t_name and t_name in needle) or needle in t_full:
             return t
     return None
 
