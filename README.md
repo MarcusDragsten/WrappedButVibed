@@ -72,7 +72,7 @@ Open `http://127.0.0.1:5173` in your browser.
 1. **Create a free Neon Postgres database**:
    - Create a free project at [neon.tech](https://neon.tech) and copy the pooled connection string (`postgresql://...`). The backend automatically normalizes it for `asyncpg` (`ssl=require`, stripping `channel_binding`).
 2. **Deploy the Render Blueprint (`render.yaml`)**:
-   - In [render.com](https://render.com), choose **New → Blueprint**, connect this repository, and apply `render.yaml` (uses the multi-stage `Dockerfile` to build and serve the React SPA from FastAPI on one origin, with `/api/health` checks).
+   - In [render.com](https://render.com), choose **New → Blueprint**, connect this repository, and apply `render.yaml` (targets Frankfurt — `region: frankfurt` / `eu-central-1` — and uses the multi-stage `Dockerfile` to build and serve the React SPA from FastAPI on one origin, with `/api/health` checks).
    - Fill in the environment variables (`APP_SECRET` is auto-generated and `DEV_HOST_PASSPHRASE` stays empty to disable local passphrase login):
      - `DATABASE_URL`: your Neon Postgres connection string
      - `PUBLIC_BASE_URL`: `https://<your-app>.onrender.com`
