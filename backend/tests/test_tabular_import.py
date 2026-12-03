@@ -14,7 +14,7 @@ def test_csv_preview_and_import_reports_bad_rows() -> None:
     csv_bytes = (
         b"Name,Top 5 Songs,Top Artist,Total Minutes,Listening Age 2.0,"
         b"Sound Status,Listening Power\n"
-        b"Astrid,Midnight City; Blinding Lights,M83,42500,29,Long Distance Relationship,880\n"
+        b"Astrid,Midnight City; Blinding Lights,M83,42500,29,Long-Distance Relationship,880\n"
         b"BadRow,,,,,,\n"
         b"Henrik,Bohemian Rhapsody,Queen,68200,54,Single,940\n"
     )

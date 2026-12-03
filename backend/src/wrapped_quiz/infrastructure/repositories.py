@@ -255,6 +255,10 @@ class SqlSubmissionRepository:
         await self._s.commit()
         return submissions
 
+    async def get(self, submission_id: str) -> WrappedSubmission | None:
+        row = await self._s.get(SubmissionORM, submission_id)
+        return _sub_to_domain(row) if row else None
+
     async def list_by_quiz(self, quiz_id: str) -> list[WrappedSubmission]:
         res = await self._s.execute(
             select(SubmissionORM)
@@ -262,6 +266,15 @@ class SqlSubmissionRepository:
             .order_by(SubmissionORM.submitted_at.asc())
         )
         return [_sub_to_domain(r) for r in res.scalars().all()]
+
+    async def update(self, submission: WrappedSubmission) -> WrappedSubmission:
+        row = await self._s.get(SubmissionORM, submission.id)
+        if row is None:
+            return submission
+        row.nickname = submission.nickname
+        row.stats_json = _sub_to_dict(submission)
+        await self._s.commit()
+        return submission
 
     async def delete_by_quiz(self, quiz_id: str) -> int:
         res = await self._s.execute(

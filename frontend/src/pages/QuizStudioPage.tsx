@@ -1,10 +1,12 @@
-import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Disc3,
   Music,
@@ -19,6 +21,7 @@ import {
 import { api } from '../api/client';
 import { QrCodeBox } from '../components/QrCodeBox';
 import { SpotifyTrackPicker } from '../components/SpotifyTrackPicker';
+import { SubmissionDetailsPanel } from '../components/SubmissionDetailsPanel';
 import {
   CATEGORY_LABELS,
   type AuthState,
@@ -80,6 +83,10 @@ export function QuizStudioPage() {
   const maxGenEdited = useRef(false);
   const [genPlaylistId, setGenPlaylistId] = useState('');
 
+  // Submission inspect/edit state
+  const [expandedSubIds, setExpandedSubIds] = useState<Record<string, boolean>>({});
+  const [editingSubId, setEditingSubId] = useState<string | null>(null);
+
   // Question editor + track picker
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Omit<Question, 'id' | 'quiz_id'> | null>(null);
@@ -136,7 +143,19 @@ export function QuizStudioPage() {
     if (!quiz) return;
     const res = await api.purgeSubmissions(quiz.id);
     setSubmissions([]);
+    setExpandedSubIds({});
+    setEditingSubId(null);
     setNotice(`Purged ${res.deleted} contestant submission(s) from the database.`);
+  }
+
+  function toggleSubmissionExpanded(subId: string) {
+    setExpandedSubIds((prev) => {
+      const nextOpen = !prev[subId];
+      if (!nextOpen && editingSubId === subId) {
+        setEditingSubId(null);
+      }
+      return { ...prev, [subId]: nextOpen };
+    });
   }
 
   async function handleFileSelect(e: ChangeEvent<HTMLInputElement>) {
@@ -527,7 +546,7 @@ export function QuizStudioPage() {
                     Collected Submissions ({submissions.length})
                   </h2>
                   <p className="text-sm text-[#B3BDB8]">
-                    Stored privately in your database. Generate questions or purge after the party.
+                    Click any row to inspect all 17 fields or fix typos before generating questions.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
@@ -600,33 +619,101 @@ export function QuizStudioPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#2A3137]">
-                      {submissions.map((s) => (
-                        <tr key={s.id}>
-                          <td className="py-3 pr-4 font-semibold">{s.nickname}</td>
-                          <td className="py-3 pr-4 text-[#B3BDB8]">{s.top_songs[0] ?? '—'}</td>
-                          <td className="py-3 pr-4 text-[#B3BDB8]">{s.top_artists[0] ?? '—'}</td>
-                          <td className="tabular-nums-mono py-3 pr-4 text-[#B3BDB8]">
-                            {s.minutes_listened?.toLocaleString() ?? '—'}
-                          </td>
-                          <td className="tabular-nums-mono py-3 pr-4 text-[#B3BDB8]">
-                            {s.listening_age ?? '—'}
-                          </td>
-                          <td className="py-3 pr-4 text-[#B3BDB8]">{s.sound_status ?? '—'}</td>
-                          <td className="py-3">
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await api.deleteSubmission(quiz.id, s.id);
-                                setSubmissions((prev) => prev.filter((item) => item.id !== s.id));
-                              }}
-                              aria-label={`Remove ${s.nickname}`}
-                              className="text-[#8B9690] hover:text-[#E84545]"
+                      {submissions.map((s) => {
+                        const isExpanded = Boolean(expandedSubIds[s.id]);
+                        const panelId = `sub-details-${s.id}`;
+                        return (
+                          <Fragment key={s.id}>
+                            <tr
+                              onClick={() => toggleSubmissionExpanded(s.id)}
+                              className={`cursor-pointer hover:bg-[#1D2226]/60 ${
+                                isExpanded ? 'bg-[#1D2226]/40' : ''
+                              }`}
                             >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
+                              <td className="py-3 pr-4 font-semibold">
+                                <button
+                                  type="button"
+                                  aria-expanded={isExpanded}
+                                  aria-controls={panelId}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleSubmissionExpanded(s.id);
+                                  }}
+                                  className="inline-flex items-center gap-2 rounded text-left font-semibold text-[#F5F7F5] hover:text-[#1ED760] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1ED760]"
+                                >
+                                  {isExpanded ? (
+                                    <ChevronDown
+                                      className="h-4 w-4 shrink-0 text-[#1ED760]"
+                                      aria-hidden="true"
+                                    />
+                                  ) : (
+                                    <ChevronRight
+                                      className="h-4 w-4 shrink-0 text-[#8B9690]"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <span>{s.nickname}</span>
+                                </button>
+                              </td>
+                              <td className="py-3 pr-4 text-[#B3BDB8]">{s.top_songs[0] ?? '—'}</td>
+                              <td className="py-3 pr-4 text-[#B3BDB8]">{s.top_artists[0] ?? '—'}</td>
+                              <td className="tabular-nums-mono py-3 pr-4 text-[#B3BDB8]">
+                                {s.minutes_listened?.toLocaleString() ?? '—'}
+                              </td>
+                              <td className="tabular-nums-mono py-3 pr-4 text-[#B3BDB8]">
+                                {s.listening_age ?? '—'}
+                              </td>
+                              <td className="py-3 pr-4 text-[#B3BDB8]">{s.sound_status ?? '—'}</td>
+                              <td className="py-3">
+                                <button
+                                  type="button"
+                                  onClick={async (e) => {
+                                    e.stopPropagation();
+                                    await api.deleteSubmission(quiz.id, s.id);
+                                    setSubmissions((prev) =>
+                                      prev.filter((item) => item.id !== s.id)
+                                    );
+                                    setExpandedSubIds((prev) => {
+                                      const next = { ...prev };
+                                      delete next[s.id];
+                                      return next;
+                                    });
+                                    if (editingSubId === s.id) setEditingSubId(null);
+                                  }}
+                                  aria-label={`Remove ${s.nickname}`}
+                                  className="text-[#8B9690] hover:text-[#E84545]"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              </td>
+                            </tr>
+                            {isExpanded && (
+                              <tr id={panelId}>
+                                <td colSpan={7} className="py-3">
+                                  <SubmissionDetailsPanel
+                                    quizId={quiz.id}
+                                    submission={s}
+                                    editing={editingSubId === s.id}
+                                    onStartEdit={() => {
+                                      setError('');
+                                      setNotice('');
+                                      setEditingSubId(s.id);
+                                    }}
+                                    onCancelEdit={() => setEditingSubId(null)}
+                                    onSaved={(updated) => {
+                                      setSubmissions((prev) =>
+                                        prev.map((item) => (item.id === updated.id ? updated : item))
+                                      );
+                                      setEditingSubId(null);
+                                      setNotice(`Saved changes for ${updated.nickname}.`);
+                                    }}
+                                  />
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

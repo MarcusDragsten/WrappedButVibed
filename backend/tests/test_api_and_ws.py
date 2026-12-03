@@ -45,6 +45,14 @@ def test_full_quiz_lifecycle_and_websocket_game_flow(tmp_path: Path) -> None:
         r = client.get(f"/api/intake/{intake_token}")
         assert r.status_code == 200
         assert r.json()["submissions_open"] is True
+        assert r.json()["sound_status_choices"] == [
+            "Single",
+            "Married",
+            "Love Triangle",
+            "Open Relationship",
+            "Long-Distance Relationship",
+            "It's Complicated",
+        ]
 
         for payload in [
             {
@@ -55,7 +63,7 @@ def test_full_quiz_lifecycle_and_websocket_game_flow(tmp_path: Path) -> None:
                 "top_genres": ["Synthpop"],
                 "minutes_listened": 42000,
                 "listening_age": 29,
-                "sound_status": "Long Distance Relationship",
+                "sound_status": "Long-Distance Relationship",
                 "listening_power": 880,
                 "top_artist_rank_pct": 0.5,
             },
@@ -236,4 +244,170 @@ def test_rotated_app_secret_logs_out_cleanly_and_clears_stale_session(tmp_path: 
         )
         assert cb.status_code in (302, 307)
         assert "auth_error=invalid_state" in cb.headers["location"]
+
+
+def test_patch_submission_updates_fields_validates_and_enforces_ownership(tmp_path: Path) -> None:
+    app = _make_app(tmp_path)
+    with TestClient(app) as client:
+        assert (
+            client.post(
+                "/api/auth/dev-login",
+                json={"passphrase": "secret-pass", "display_name": "Host A"},
+            ).status_code
+            == 200
+        )
+        quiz_a = client.post("/api/quizzes", json={"title": "Quiz A"}).json()
+        quiz_b = client.post("/api/quizzes", json={"title": "Quiz B"}).json()
+
+        created = client.post(
+            f"/api/intake/{quiz_a['intake_token']}",
+            json={
+                "nickname": "Astird",
+                "top_songs": ["Midnight City"],
+                "top_artists": ["M83"],
+                "minutes_listened": 42000,
+                "top_podcast": "Old Podcast",
+            },
+        )
+        assert created.status_code == 201
+        sub_id = created.json()["id"]
+
+        before = client.get(f"/api/quizzes/{quiz_a['id']}/submissions").json()[0]
+        original_submitted_at = before["submitted_at"]
+
+        # Happy-path: update all 17 fields (including clearing top_podcast) and verify preservation
+        full_patch = {
+            "nickname": "Astrid",
+            "top_songs": ["Midnight City - M83", "Espresso - Sabrina Carpenter"],
+            "top_song_play_count": 184,
+            "top_artists": ["M83", "The Weeknd"],
+            "top_genres": ["Synthpop", "Indie Pop"],
+            "minutes_listened": 42500,
+            "top_album": "Hurry Up, We're Dreaming",
+            "top_podcast": None,
+            "intro_track": "Day One - Hans Zimmer",
+            "listening_age": 29,
+            "sound_status": "Open Relationship",
+            "listening_place": "Neon Subway Platform",
+            "year_as_book": "Electric Dreams at 2 AM",
+            "listening_power": 890,
+            "top_artist_rank_pct": 0.5,
+            "audio_twin_location": "Reykjavik, Iceland",
+            "audio_twin_gift_song": "Starlight - Muse",
+        }
+        res = client.patch(
+            f"/api/quizzes/{quiz_a['id']}/submissions/{sub_id}",
+            json=full_patch,
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["id"] == sub_id
+        assert body["quiz_id"] == quiz_a["id"]
+        assert body["submitted_at"] == original_submitted_at
+        for key, expected in full_patch.items():
+            assert body[key] == expected
+
+        # Verify persisted on subsequent GET and custom localized sound_status works
+        persisted = client.get(f"/api/quizzes/{quiz_a['id']}/submissions").json()[0]
+        assert persisted == body
+
+        localized = client.patch(
+            f"/api/quizzes/{quiz_a['id']}/submissions/{sub_id}",
+            json={"sound_status": "Åpent forhold"},
+        )
+        assert localized.status_code == 200
+        assert localized.json()["sound_status"] == "Åpent forhold"
+
+        # Validation failures: blank nickname (400), no stats left (400), out-of-range (422)
+        bad_nick = client.patch(
+            f"/api/quizzes/{quiz_a['id']}/submissions/{sub_id}",
+            json={"nickname": "   "},
+        )
+        assert bad_nick.status_code == 400
+
+        clear_all = client.patch(
+            f"/api/quizzes/{quiz_a['id']}/submissions/{sub_id}",
+            json={
+                "top_songs": [],
+                "top_artists": [],
+                "top_genres": [],
+                "minutes_listened": None,
+                "top_album": None,
+                "top_podcast": None,
+                "intro_track": None,
+                "listening_age": None,
+                "sound_status": None,
+                "listening_place": None,
+                "year_as_book": None,
+                "listening_power": None,
+                "audio_twin_location": None,
+                "audio_twin_gift_song": None,
+            },
+        )
+        assert clear_all.status_code == 400
+
+        bad_pct = client.patch(
+            f"/api/quizzes/{quiz_a['id']}/submissions/{sub_id}",
+            json={"top_artist_rank_pct": 150},
+        )
+        assert bad_pct.status_code == 422
+
+        # Missing submission / wrong quiz -> 404
+        assert (
+            client.patch(
+                f"/api/quizzes/{quiz_a['id']}/submissions/does-not-exist",
+                json={"nickname": "Nope"},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.patch(
+                f"/api/quizzes/{quiz_b['id']}/submissions/{sub_id}",
+                json={"nickname": "CrossQuiz"},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.patch(
+                f"/api/quizzes/no-such-quiz/submissions/{sub_id}",
+                json={"nickname": "NoQuiz"},
+            ).status_code
+            == 404
+        )
+
+        # Other authenticated host -> 403; unauthenticated -> 401
+        async def _seed_other_host() -> None:
+            async with app.state.db.session_factory() as s:
+                s.add(
+                    HostSessionORM(
+                        id="other-host-session",
+                        host_id="spotify:other-host",
+                        display_name="Other Host",
+                        auth_mode="spotify",
+                        created_at=datetime.now(UTC),
+                    )
+                )
+                await s.commit()
+
+        asyncio.run(_seed_other_host())
+
+        other_client = TestClient(app)
+        other_client.cookies.set("wbv_session", "other-host-session")
+        assert (
+            other_client.patch(
+                f"/api/quizzes/{quiz_a['id']}/submissions/{sub_id}",
+                json={"nickname": "Hijack"},
+            ).status_code
+            == 403
+        )
+
+        anon_client = TestClient(app)
+        assert (
+            anon_client.patch(
+                f"/api/quizzes/{quiz_a['id']}/submissions/{sub_id}",
+                json={"nickname": "Anon"},
+            ).status_code
+            == 401
+        )
+
 

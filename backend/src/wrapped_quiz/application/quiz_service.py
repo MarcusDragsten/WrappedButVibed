@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import secrets
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from wrapped_quiz.domain.entities import (
@@ -13,6 +14,25 @@ from wrapped_quiz.domain.entities import (
 )
 from wrapped_quiz.domain.ports import QuestionRepository, QuizRepository, SubmissionRepository
 from wrapped_quiz.domain.quiz_generator import QuizGenerator
+
+_SUBMISSION_LIST_FIELDS = ("top_songs", "top_artists", "top_genres")
+_SUBMISSION_STR_FIELDS = (
+    "top_album",
+    "top_podcast",
+    "intro_track",
+    "sound_status",
+    "listening_place",
+    "year_as_book",
+    "audio_twin_location",
+    "audio_twin_gift_song",
+)
+_SUBMISSION_NUM_FIELDS = (
+    "top_song_play_count",
+    "minutes_listened",
+    "listening_age",
+    "listening_power",
+    "top_artist_rank_pct",
+)
 
 
 class NotFoundError(Exception):
@@ -125,6 +145,40 @@ class QuizService:
             item.submitted_at = now
             item.validate()
         return await self._submissions.create_many(items)
+
+    async def update_submission(
+        self,
+        quiz_id: str,
+        host_id: str,
+        submission_id: str,
+        updates: dict[str, object],
+    ) -> WrappedSubmission:
+        await self.get_quiz_for_host(quiz_id, host_id)
+        existing = await self._submissions.get(submission_id)
+        if existing is None or existing.quiz_id != quiz_id:
+            raise NotFoundError("Submission not found.")
+
+        patch: dict[str, object] = {}
+        if "nickname" in updates:
+            nick = updates["nickname"]
+            if not isinstance(nick, str):
+                raise ValueError("Nickname must be 1 to 40 characters.")
+            patch["nickname"] = nick
+        for field_name in _SUBMISSION_LIST_FIELDS:
+            if field_name in updates:
+                raw = updates[field_name]
+                patch[field_name] = list(raw) if isinstance(raw, list) else []
+        for field_name in _SUBMISSION_STR_FIELDS:
+            if field_name in updates:
+                raw = updates[field_name]
+                patch[field_name] = raw.strip() or None if isinstance(raw, str) else None
+        for field_name in _SUBMISSION_NUM_FIELDS:
+            if field_name in updates:
+                patch[field_name] = updates[field_name]
+
+        updated = replace(existing, **patch)
+        updated.validate()
+        return await self._submissions.update(updated)
 
     async def delete_submission(self, quiz_id: str, host_id: str, submission_id: str) -> None:
         await self.get_quiz_for_host(quiz_id, host_id)

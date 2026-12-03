@@ -29,6 +29,7 @@ from wrapped_quiz.presentation.schemas import (
     ReorderQuestionsSchema,
     SubmissionCreateSchema,
     SubmissionResponseSchema,
+    SubmissionUpdateSchema,
 )
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB ceiling for CSV/XLSX imports
@@ -143,6 +144,29 @@ async def purge_submissions(
     try:
         deleted = await service.purge_submissions(quiz_id, host.host_id)
         return {"deleted": deleted}
+    except Exception as exc:
+        raise _handle_domain_error(exc) from exc
+
+
+@router.patch(
+    "/api/quizzes/{quiz_id}/submissions/{submission_id}",
+    response_model=SubmissionResponseSchema,
+)
+async def update_submission(
+    quiz_id: str,
+    submission_id: str,
+    body: SubmissionUpdateSchema,
+    host: HostPrincipal = Depends(require_host),
+    service: QuizService = Depends(get_quiz_service),
+) -> SubmissionResponseSchema:
+    try:
+        updated = await service.update_submission(
+            quiz_id,
+            host.host_id,
+            submission_id,
+            body.model_dump(exclude_unset=True),
+        )
+        return SubmissionResponseSchema.from_domain(updated)
     except Exception as exc:
         raise _handle_domain_error(exc) from exc
 

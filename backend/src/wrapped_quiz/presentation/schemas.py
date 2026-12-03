@@ -152,6 +152,26 @@ class SubmissionCreateSchema(BaseModel):
         )
 
 
+class SubmissionUpdateSchema(BaseModel):
+    nickname: str | None = Field(default=None, min_length=1, max_length=40)
+    top_songs: list[str] | None = Field(default=None, max_length=5)
+    top_song_play_count: int | None = Field(default=None, ge=0, le=100000)
+    top_artists: list[str] | None = Field(default=None, max_length=5)
+    top_genres: list[str] | None = Field(default=None, max_length=5)
+    minutes_listened: int | None = Field(default=None, ge=0, le=527040)
+    top_album: str | None = Field(default=None, max_length=160)
+    top_podcast: str | None = Field(default=None, max_length=160)
+    intro_track: str | None = Field(default=None, max_length=160)
+    listening_age: int | None = Field(default=None, ge=5, le=120)
+    sound_status: str | None = Field(default=None, max_length=80)
+    listening_place: str | None = Field(default=None, max_length=120)
+    year_as_book: str | None = Field(default=None, max_length=160)
+    listening_power: int | None = Field(default=None, ge=1, le=1000)
+    top_artist_rank_pct: float | None = Field(default=None, gt=0.0, le=100.0)
+    audio_twin_location: str | None = Field(default=None, max_length=120)
+    audio_twin_gift_song: str | None = Field(default=None, max_length=160)
+
+
 class SubmissionResponseSchema(SubmissionCreateSchema):
     id: str
     quiz_id: str

@@ -6,6 +6,7 @@ import { api } from '../api/client';
 const WAKEUP_NOTICE_DELAY_MS = 3500;
 const WAKEUP_NOTICE_TEXT =
   'Waking up server, hang tight — this can take ~30–60 seconds after idle...';
+const OTHER_SOUND_STATUS = '__other__';
 
 export function IntakePage() {
   const { token = '' } = useParams();
@@ -34,6 +35,7 @@ export function IntakePage() {
   const [introTrack, setIntroTrack] = useState('');
   const [listeningAge, setListeningAge] = useState('');
   const [soundStatus, setSoundStatus] = useState('');
+  const [soundStatusOther, setSoundStatusOther] = useState(false);
   const [listeningPlace, setListeningPlace] = useState('');
   const [yearAsBook, setYearAsBook] = useState('');
   const [listeningPower, setListeningPower] = useState('');
@@ -384,8 +386,17 @@ export function IntakePage() {
                   </label>
                   <select
                     id="in-status"
-                    value={soundStatus}
-                    onChange={(e) => setSoundStatus(e.target.value)}
+                    value={soundStatusOther ? OTHER_SOUND_STATUS : soundStatus}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === OTHER_SOUND_STATUS) {
+                        setSoundStatusOther(true);
+                        setSoundStatus('');
+                      } else {
+                        setSoundStatusOther(false);
+                        setSoundStatus(val);
+                      }
+                    }}
                     className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
                   >
                     <option value="">Select Sound Status</option>
@@ -394,7 +405,19 @@ export function IntakePage() {
                         {c}
                       </option>
                     ))}
+                    <option value={OTHER_SOUND_STATUS}>Other (type custom)</option>
                   </select>
+                  {soundStatusOther && (
+                    <input
+                      id="in-status-custom"
+                      aria-label="Custom Sound Status"
+                      maxLength={80}
+                      value={soundStatus}
+                      onChange={(e) => setSoundStatus(e.target.value)}
+                      placeholder="Type your Sound Status (e.g. Åpent forhold)"
+                      className="mt-2 w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                    />
+                  )}
                 </div>
                 <div>
                   <label htmlFor="in-place" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
