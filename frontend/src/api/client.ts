@@ -9,6 +9,52 @@ import type {
   TrackRef,
 } from '../types/models';
 
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const WAKEUP_RETRY_STATUSES = new Set([502, 503, 504]);
+const DEFAULT_WAKEUP_DELAYS_MS = [2000, 4000, 6000, 8000, 10000, 12000, 12000];
+
+export interface WakeupRequestOptions {
+  signal?: AbortSignal;
+  delaysMs?: number[];
+  onWakeupRetry?: () => void;
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException
+    ? err.name === 'AbortError'
+    : err instanceof Error && err.name === 'AbortError';
+}
+
+function isTransientWakeupError(err: unknown): boolean {
+  if (err instanceof HttpError) return WAKEUP_RETRY_STATUSES.has(err.status);
+  return err instanceof TypeError;
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     credentials: 'include',
@@ -22,9 +68,35 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     } catch {
       // keep fallback detail
     }
-    throw new Error(detail);
+    throw new HttpError(res.status, detail);
   }
   return res.json() as Promise<T>;
+}
+
+export async function requestWithWakeupRetry<T>(
+  url: string,
+  init?: RequestInit,
+  opts?: WakeupRequestOptions
+): Promise<T> {
+  const delays = opts?.delaysMs ?? DEFAULT_WAKEUP_DELAYS_MS;
+  const signal = opts?.signal;
+
+  for (let attempt = 0; ; attempt++) {
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+    }
+    try {
+      return await request<T>(url, signal ? { ...init, signal } : init);
+    } catch (err) {
+      if (signal?.aborted || isAbortError(err)) throw err;
+      if (!isTransientWakeupError(err)) throw err;
+      if (attempt >= delays.length) {
+        throw new Error('The server is still waking up. Please try again in a moment.');
+      }
+      opts?.onWakeupRetry?.();
+      await sleep(delays[attempt], signal);
+    }
+  }
 }
 
 const jsonHeaders = { 'Content-Type': 'application/json' };
@@ -126,18 +198,26 @@ export const api = {
       body: JSON.stringify({ ordered_ids }),
     }),
 
-  getIntakeInfo: (token: string) =>
-    request<{
+  getIntakeInfo: (token: string, opts?: WakeupRequestOptions) =>
+    requestWithWakeupRetry<{
       quiz_title: string;
       submissions_open: boolean;
       sound_status_choices: string[];
-    }>(`/api/intake/${token}`),
-  submitIntake: (token: string, payload: Record<string, unknown>) =>
-    request<{ id: string; nickname: string }>(`/api/intake/${token}`, {
-      method: 'POST',
-      headers: jsonHeaders,
-      body: JSON.stringify(payload),
-    }),
+    }>(`/api/intake/${token}`, undefined, opts),
+  submitIntake: (
+    token: string,
+    payload: Record<string, unknown>,
+    opts?: WakeupRequestOptions
+  ) =>
+    requestWithWakeupRetry<{ id: string; nickname: string }>(
+      `/api/intake/${token}`,
+      {
+        method: 'POST',
+        headers: jsonHeaders,
+        body: JSON.stringify(payload),
+      },
+      opts
+    ),
 
   listPlaylists: () => request<SpotifyPlaylist[]>('/api/spotify/playlists'),
   getPlaylistItems: (playlistId: string) =>

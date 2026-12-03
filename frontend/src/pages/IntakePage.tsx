@@ -1,7 +1,11 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { CheckCircle2, Disc3 } from 'lucide-react';
+import { CheckCircle2, Disc3, Loader2 } from 'lucide-react';
 import { api } from '../api/client';
+
+const WAKEUP_NOTICE_DELAY_MS = 3500;
+const WAKEUP_NOTICE_TEXT =
+  'Waking up server, hang tight — this can take ~30–60 seconds after idle...';
 
 export function IntakePage() {
   const { token = '' } = useParams();
@@ -9,10 +13,15 @@ export function IntakePage() {
   const [open, setOpen] = useState(true);
   const [soundChoices, setSoundChoices] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [loadError, setLoadError] = useState('');
   const [submitError, setSubmitError] = useState('');
   const [submittedName, setSubmittedName] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [wakingUp, setWakingUp] = useState(false);
+
+  const submitAbortRef = useRef<AbortController | null>(null);
+  const submitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [nickname, setNickname] = useState('');
   const [topSongs, setTopSongs] = useState('');
@@ -33,16 +42,47 @@ export function IntakePage() {
   const [audioTwinGiftSong, setAudioTwinGiftSong] = useState('');
 
   useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setLoadError('');
+    setWakingUp(false);
+
+    const wakeupTimer = setTimeout(() => setWakingUp(true), WAKEUP_NOTICE_DELAY_MS);
+
     api
-      .getIntakeInfo(token)
+      .getIntakeInfo(token, {
+        signal: controller.signal,
+        onWakeupRetry: () => setWakingUp(true),
+      })
       .then((info) => {
+        if (controller.signal.aborted) return;
         setQuizTitle(info.quiz_title);
         setOpen(info.submissions_open);
         setSoundChoices(info.sound_status_choices);
       })
-      .catch((err: Error) => setLoadError(err.message))
-      .finally(() => setLoading(false));
-  }, [token]);
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        setLoadError(err instanceof Error ? err.message : 'Unable to load intake form.');
+      })
+      .finally(() => {
+        clearTimeout(wakeupTimer);
+        if (controller.signal.aborted) return;
+        setWakingUp(false);
+        setLoading(false);
+      });
+
+    return () => {
+      clearTimeout(wakeupTimer);
+      controller.abort();
+    };
+  }, [token, loadAttempt]);
+
+  useEffect(() => {
+    return () => {
+      if (submitTimerRef.current !== null) clearTimeout(submitTimerRef.current);
+      submitAbortRef.current?.abort();
+    };
+  }, []);
 
   function splitLinesOrCommas(raw: string): string[] {
     return raw
@@ -54,40 +94,73 @@ export function IntakePage() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (submitting) return;
+
+    const controller = new AbortController();
+    submitAbortRef.current = controller;
     setSubmitError('');
     setSubmitting(true);
+    setWakingUp(false);
+
+    submitTimerRef.current = setTimeout(() => setWakingUp(true), WAKEUP_NOTICE_DELAY_MS);
+
     try {
-      const res = await api.submitIntake(token, {
-        nickname: nickname.trim(),
-        top_songs: splitLinesOrCommas(topSongs),
-        top_song_play_count: topSongPlayCount ? Number(topSongPlayCount) : null,
-        top_artists: splitLinesOrCommas(topArtists),
-        top_genres: splitLinesOrCommas(topGenres),
-        minutes_listened: minutesListened ? Number(minutesListened) : null,
-        top_album: topAlbum.trim() || null,
-        top_podcast: topPodcast.trim() || null,
-        intro_track: introTrack.trim() || null,
-        listening_age: listeningAge ? Number(listeningAge) : null,
-        sound_status: soundStatus.trim() || null,
-        listening_place: listeningPlace.trim() || null,
-        year_as_book: yearAsBook.trim() || null,
-        listening_power: listeningPower ? Number(listeningPower) : null,
-        top_artist_rank_pct: topArtistRankPct ? Number(topArtistRankPct) : null,
-        audio_twin_location: audioTwinLocation.trim() || null,
-        audio_twin_gift_song: audioTwinGiftSong.trim() || null,
-      });
+      const res = await api.submitIntake(
+        token,
+        {
+          nickname: nickname.trim(),
+          top_songs: splitLinesOrCommas(topSongs),
+          top_song_play_count: topSongPlayCount ? Number(topSongPlayCount) : null,
+          top_artists: splitLinesOrCommas(topArtists),
+          top_genres: splitLinesOrCommas(topGenres),
+          minutes_listened: minutesListened ? Number(minutesListened) : null,
+          top_album: topAlbum.trim() || null,
+          top_podcast: topPodcast.trim() || null,
+          intro_track: introTrack.trim() || null,
+          listening_age: listeningAge ? Number(listeningAge) : null,
+          sound_status: soundStatus.trim() || null,
+          listening_place: listeningPlace.trim() || null,
+          year_as_book: yearAsBook.trim() || null,
+          listening_power: listeningPower ? Number(listeningPower) : null,
+          top_artist_rank_pct: topArtistRankPct ? Number(topArtistRankPct) : null,
+          audio_twin_location: audioTwinLocation.trim() || null,
+          audio_twin_gift_song: audioTwinGiftSong.trim() || null,
+        },
+        {
+          signal: controller.signal,
+          onWakeupRetry: () => setWakingUp(true),
+        }
+      );
+      if (controller.signal.aborted) return;
       setSubmittedName(res.nickname);
     } catch (err) {
+      if (controller.signal.aborted) return;
       setSubmitError(err instanceof Error ? err.message : 'Submission failed.');
     } finally {
-      setSubmitting(false);
+      if (submitTimerRef.current !== null) {
+        clearTimeout(submitTimerRef.current);
+        submitTimerRef.current = null;
+      }
+      if (submitAbortRef.current === controller) {
+        submitAbortRef.current = null;
+      }
+      if (!controller.signal.aborted) {
+        setWakingUp(false);
+        setSubmitting(false);
+      }
     }
   }
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#0B0D0E] text-[#B3BDB8]">
-        Loading Wrapped 2026 intake form...
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#0B0D0E] px-6 text-center space-y-3 text-[#B3BDB8]">
+        <Loader2 className="h-7 w-7 animate-spin text-[#1ED760]" aria-hidden="true" />
+        <p>Loading Wrapped 2026 intake form...</p>
+        {wakingUp && (
+          <p role="status" className="max-w-md text-sm text-[#1ED760]">
+            {WAKEUP_NOTICE_TEXT}
+          </p>
+        )}
       </div>
     );
   }
@@ -97,9 +170,18 @@ export function IntakePage() {
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#0B0D0E] px-6 text-center space-y-4">
         <h1 className="text-3xl font-bold">Submission link unavailable</h1>
         <p className="text-[#B3BDB8]">{loadError}</p>
-        <Link to="/" className="text-sm font-semibold text-[#1ED760] hover:underline">
-          Back to home
-        </Link>
+        <div className="flex items-center gap-4">
+          <button
+            type="button"
+            onClick={() => setLoadAttempt((n) => n + 1)}
+            className="rounded-lg bg-[#1ED760] px-4 py-2 text-sm font-bold text-[#071A0D] hover:bg-[#19C255]"
+          >
+            Try Again
+          </button>
+          <Link to="/" className="text-sm font-semibold text-[#1ED760] hover:underline">
+            Back to home
+          </Link>
+        </div>
       </div>
     );
   }
@@ -400,6 +482,16 @@ export function IntakePage() {
               </div>
             </section>
 
+            {submitting && wakingUp && (
+              <div
+                role="status"
+                className="flex items-center gap-2.5 rounded-lg border border-[#1ED760]/50 bg-[#14171A] p-4 text-sm text-[#1ED760]"
+              >
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                <span>{WAKEUP_NOTICE_TEXT}</span>
+              </div>
+            )}
+
             {submitError && (
               <div
                 role="alert"
@@ -414,7 +506,11 @@ export function IntakePage() {
               disabled={submitting}
               className="w-full rounded-lg bg-[#1ED760] px-6 py-4 text-base font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-50"
             >
-              {submitting ? 'Submitting...' : 'Submit My Wrapped 2026 Stats'}
+              {submitting
+                ? wakingUp
+                  ? 'Waking up server...'
+                  : 'Submitting...'
+                : 'Submit My Wrapped 2026 Stats'}
             </button>
           </form>
         )}
