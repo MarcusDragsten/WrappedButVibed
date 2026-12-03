@@ -2,6 +2,7 @@ services:
   - type: web
     name: wrapped-but-vibed
     runtime: docker
+    region: frankfurt
     plan: free
     autoDeploy: false
     healthCheckPath: /api/health
