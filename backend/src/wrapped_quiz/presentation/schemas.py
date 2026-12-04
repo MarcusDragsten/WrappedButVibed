@@ -277,6 +277,7 @@ class GenerateQuestionsSchema(BaseModel):
     replace_existing: bool = True
     playlist_id: str | None = None
     seed: int | None = None
+    auto_search_spotify: bool = True
 
 
 class ReorderQuestionsSchema(BaseModel):

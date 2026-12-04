@@ -411,3 +411,101 @@ def test_patch_submission_updates_fields_validates_and_enforces_ownership(tmp_pa
         )
 
 
+def test_generate_questions_auto_searches_spotify_when_connected(tmp_path: Path) -> None:
+    import httpx
+
+    from wrapped_quiz.infrastructure.spotify import SpotifyClient
+
+    app = _make_app(tmp_path)
+    search_calls: list[str] = []
+
+    def spotify_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/search":
+            q = request.url.params["q"]
+            search_calls.append(q)
+            assert int(request.url.params["limit"]) == 5
+            if "Midnight City" in q:
+                return httpx.Response(
+                    200,
+                    json={
+                        "tracks": {
+                            "items": [
+                                {
+                                    "uri": "spotify:track:m83",
+                                    "name": "Midnight City",
+                                    "artists": [{"name": "M83"}],
+                                    "album": {"images": []},
+                                    "external_urls": {"spotify": "https://open.spotify.com/track/m83"},
+                                }
+                            ]
+                        }
+                    },
+                )
+            return httpx.Response(200, json={"tracks": {"items": []}})
+        return httpx.Response(404)
+
+    with TestClient(app) as client:
+        app.state.spotify = SpotifyClient(
+            client_id="cid",
+            redirect_uri="http://127.0.0.1:8000/api/auth/spotify/callback",
+            transport=httpx.MockTransport(spotify_handler),
+        )
+        cipher = app.state.cipher
+
+        async def _seed_spotify_host() -> None:
+            async with app.state.db.session_factory() as s:
+                s.add(
+                    HostSessionORM(
+                        id="spotify-host-sess",
+                        host_id="spotify:dj",
+                        display_name="DJ Spotify",
+                        auth_mode="spotify",
+                        access_token_enc=cipher.encrypt("valid-access-token"),
+                        token_expires_at=datetime.now(UTC) + timedelta(hours=1),
+                        created_at=datetime.now(UTC),
+                    )
+                )
+                await s.commit()
+
+        asyncio.run(_seed_spotify_host())
+        client.cookies.set("wbv_session", "spotify-host-sess")
+
+        quiz = client.post("/api/quizzes", json={"title": "Auto Match Quiz"}).json()
+        for payload in [
+            {"nickname": "Astrid", "top_songs": ["Midnight City - M83"]},
+            {"nickname": "Henrik", "top_songs": ["Unknown Obscure Track"]},
+        ]:
+            resp = client.post(f"/api/intake/{quiz['intake_token']}", json=payload)
+            assert resp.status_code == 201
+
+        # Default auto_search_spotify=True searches Spotify and masks matched track subtitle
+        res = client.post(
+            f"/api/quizzes/{quiz['id']}/questions/generate",
+            json={"max_questions": 5, "replace_existing": True, "seed": 4},
+        )
+        assert res.status_code == 200
+        qs = res.json()
+        m83_q = next(q for q in qs if "Midnight City" in (q["reveal_detail"] or ""))
+        assert m83_q["track"]["uri"] == "spotify:track:m83"
+        assert m83_q["subtitle"] == "Listen closely — track details are masked until reveal."
+
+        missing_q = next(q for q in qs if "Unknown Obscure Track" in (q["reveal_detail"] or ""))
+        assert missing_q["track"] is None
+        assert len(search_calls) == 2
+
+        # auto_search_spotify=False skips Spotify search completely
+        search_calls.clear()
+        res_off = client.post(
+            f"/api/quizzes/{quiz['id']}/questions/generate",
+            json={
+                "max_questions": 5,
+                "replace_existing": True,
+                "seed": 4,
+                "auto_search_spotify": False,
+            },
+        )
+        assert res_off.status_code == 200
+        assert search_calls == []
+        assert all(q["track"] is None for q in res_off.json())
+
+

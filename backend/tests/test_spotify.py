@@ -3,7 +3,47 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from wrapped_quiz.infrastructure.spotify import SpotifyClient, generate_pkce_pair
+from wrapped_quiz.application.quiz_service import QuizService
+from wrapped_quiz.domain.entities import (
+    Question,
+    Quiz,
+    RoundCategory,
+    TrackRef,
+    WrappedSubmission,
+)
+from wrapped_quiz.infrastructure.spotify import SpotifyAPIError, SpotifyClient, generate_pkce_pair
+
+
+class _FakeQuizRepo:
+    def __init__(self, quiz: Quiz) -> None:
+        self._quiz = quiz
+
+    async def get(self, quiz_id: str) -> Quiz | None:
+        return self._quiz if quiz_id == self._quiz.id else None
+
+
+class _FakeSubmissionRepo:
+    def __init__(self, submissions: list[WrappedSubmission]) -> None:
+        self._submissions = submissions
+
+    async def list_by_quiz(self, quiz_id: str) -> list[WrappedSubmission]:
+        return list(self._submissions)
+
+
+class _FakeQuestionRepo:
+    def __init__(self) -> None:
+        self.saved: list[Question] = []
+
+    async def replace_all(self, quiz_id: str, questions: list[Question]) -> list[Question]:
+        self.saved = list(questions)
+        return list(questions)
+
+    async def list_by_quiz(self, quiz_id: str) -> list[Question]:
+        return list(self.saved)
+
+    async def create(self, question: Question) -> Question:
+        self.saved.append(question)
+        return question
 
 
 @pytest.mark.asyncio
@@ -93,3 +133,196 @@ async def test_spotify_2026_endpoints_and_search_limit_clamping() -> None:
     found = await client.search_tracks("tok", "Espresso", limit=50)
     assert len(found) == 1
     assert found[0].artist == "Sabrina Carpenter"
+
+
+def _make_service(submissions: list[WrappedSubmission]) -> QuizService:
+    quiz = Quiz(id="qz1", host_id="host1", title="Test Quiz", intake_token="tok")
+    return QuizService(
+        quizzes=_FakeQuizRepo(quiz),  # type: ignore[arg-type]
+        submissions=_FakeSubmissionRepo(submissions),  # type: ignore[arg-type]
+        questions=_FakeQuestionRepo(),  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.asyncio
+async def test_auto_match_attaches_tracks_masks_subtitle_and_respects_playlist_priority() -> None:
+    subs = [
+        WrappedSubmission(
+            id="s1",
+            quiz_id="qz1",
+            nickname="Astrid",
+            top_songs=["Midnight City - M83"],
+            top_song_play_count=184,
+            intro_track="Day One - Hans Zimmer",
+            audio_twin_location="Reykjavik, Iceland",
+            audio_twin_gift_song="Starlight - Muse",
+        ),
+        WrappedSubmission(
+            id="s2",
+            quiz_id="qz1",
+            nickname="Henrik",
+            top_songs=["Bohemian Rhapsody - Queen"],
+            top_artists=["Queen"],
+            intro_track="Don't Stop Me Now - Queen",
+        ),
+    ]
+    service = _make_service(subs)
+
+    playlist_track = TrackRef(
+        uri="spotify:track:playlist-m83",
+        name="Midnight City",
+        artist="M83",
+    )
+    catalog: dict[str, list[TrackRef]] = {
+        "Bohemian Rhapsody - Queen": [
+            TrackRef(uri="spotify:track:cover", name="Bohemian Rhapsody", artist="Cover Band"),
+            TrackRef(
+                uri="spotify:track:queen",
+                name="Bohemian Rhapsody - Remastered 2011",
+                artist="Queen",
+            ),
+        ],
+        "Day One - Hans Zimmer": [
+            TrackRef(uri="spotify:track:dayone", name="Day One", artist="Hans Zimmer")
+        ],
+        "Don't Stop Me Now - Queen": [
+            TrackRef(uri="spotify:track:dsmn", name="Don't Stop Me Now", artist="Queen")
+        ],
+        "Starlight - Muse": [
+            TrackRef(uri="spotify:track:starlight", name="Starlight", artist="Muse")
+        ],
+    }
+    searched_queries: list[str] = []
+
+    async def fake_search(query: str) -> list[TrackRef]:
+        searched_queries.append(query)
+        return catalog.get(query, [])
+
+    qs = await service.generate_questions(
+        "qz1",
+        "host1",
+        max_questions=20,
+        playlist_tracks=[playlist_track],
+        seed=42,
+        track_searcher=fake_search,
+    )
+
+    # Playlist match must take priority and never trigger a redundant search
+    assert "Midnight City - M83" not in searched_queries
+    m83_q = next(q for q in qs if q.reveal_detail and "Midnight City - M83" in q.reveal_detail)
+    assert m83_q.track == playlist_track
+
+    # Unmatched #1 Song gets matched via search, picks exact artist over cover, and masks subtitle
+    bohemian_q = next(
+        q for q in qs if q.reveal_detail and "Bohemian Rhapsody - Queen" in q.reveal_detail
+    )
+    assert bohemian_q.track is not None
+    assert bohemian_q.track.uri == "spotify:track:queen"
+    assert bohemian_q.subtitle == "Listen closely — track details are masked until reveal."
+    assert "Bohemian Rhapsody - Queen" in (bohemian_q.reveal_detail or "")
+
+    # Intro Track gets matched and masked
+    intro_qs = [q for q in qs if "Intro Track" in q.prompt]
+    assert intro_qs
+    for iq in intro_qs:
+        assert iq.track is not None
+        assert iq.subtitle == "Track masked until reveal."
+
+    # Audio Twin question gets gift song attached without changing its subtitle
+    twin_q = next(q for q in qs if "Audio Twin" in q.prompt)
+    assert twin_q.track is not None
+    assert twin_q.track.uri == "spotify:track:starlight"
+    assert twin_q.subtitle == "Wrapped 2026 Audio Twin"
+
+    # Non-song questions stay without a track
+    artist_qs = [q for q in qs if q.category == RoundCategory.TOP_ARTIST]
+    assert artist_qs
+    assert all(q.track is None for q in artist_qs)
+
+
+@pytest.mark.asyncio
+async def test_auto_match_handles_errors_and_rate_limits_gracefully() -> None:
+    subs = [
+        WrappedSubmission(
+            id="s1",
+            quiz_id="qz1",
+            nickname="Astrid",
+            top_songs=["Midnight City - M83"],
+            top_artists=["M83"],
+        ),
+        WrappedSubmission(
+            id="s2",
+            quiz_id="qz1",
+            nickname="Henrik",
+            top_songs=["Bohemian Rhapsody - Queen"],
+            top_artists=["Queen"],
+        ),
+    ]
+    service = _make_service(subs)
+
+    async def failing_search(query: str) -> list[TrackRef]:
+        if "Midnight" in query:
+            raise SpotifyAPIError(429, "Too Many Requests")
+        raise RuntimeError("network timeout")
+
+    qs = await service.generate_questions(
+        "qz1",
+        "host1",
+        max_questions=10,
+        seed=1,
+        track_searcher=failing_search,
+    )
+    assert len(qs) >= 2
+    song_qs = [q for q in qs if q.category == RoundCategory.TOP_SONG_MYSTERY]
+    assert song_qs
+    for sq in song_qs:
+        assert sq.track is None
+        assert sq.subtitle and sq.subtitle.startswith("Mystery #1 Track:")
+
+
+@pytest.mark.asyncio
+async def test_auto_match_skips_reverse_mc_song_questions() -> None:
+    # Eve's #1 song collides with Alice/Bob/Charlie/Dana and she has no extra stats -> reverse MC
+    subs = [
+        WrappedSubmission(
+            id="s1",
+            quiz_id="qz1",
+            nickname="Alice",
+            top_songs=["Espresso"],
+            top_artists=["Sabrina Carpenter"],
+        ),
+        WrappedSubmission(
+            id="s2",
+            quiz_id="qz1",
+            nickname="Frank",
+            top_songs=["Midnight City"],
+            top_artists=["M83"],
+        ),
+        WrappedSubmission(
+            id="s3",
+            quiz_id="qz1",
+            nickname="Eve",
+            top_songs=["Espresso"],
+            top_artists=["Sabrina Carpenter"],
+        ),
+    ]
+    service = _make_service(subs)
+    searched: list[str] = []
+
+    async def fake_search(query: str) -> list[TrackRef]:
+        searched.append(query)
+        return [TrackRef(uri="spotify:track:any", name=query, artist="Artist")]
+
+    qs = await service.generate_questions(
+        "qz1",
+        "host1",
+        max_questions=10,
+        seed=7,
+        track_searcher=fake_search,
+    )
+
+    reverse_mc = [q for q in qs if q.subtitle == "Pick the right #1 track"]
+    assert reverse_mc
+    for q in reverse_mc:
+        assert q.track is None
+    assert "Espresso" not in searched
