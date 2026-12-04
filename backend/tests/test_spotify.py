@@ -6,6 +6,7 @@ import pytest
 from wrapped_quiz.application.quiz_service import QuizService
 from wrapped_quiz.domain.entities import (
     Question,
+    QuestionMix,
     Quiz,
     RoundCategory,
     TrackRef,
@@ -326,3 +327,138 @@ async def test_auto_match_skips_reverse_mc_song_questions() -> None:
     for q in reverse_mc:
         assert q.track is None
     assert "Espresso" not in searched
+
+
+@pytest.mark.asyncio
+async def test_auto_match_attaches_artist_top_track_and_avoids_mystery_song_collision() -> None:
+    subs = [
+        WrappedSubmission(
+            id="s1",
+            quiz_id="qz1",
+            nickname="Astrid",
+            top_songs=["Midnight City - M83"],
+            top_artists=["M83", "Beyoncé"],
+        ),
+        WrappedSubmission(
+            id="s2",
+            quiz_id="qz1",
+            nickname="Henrik",
+            top_songs=["Bohemian Rhapsody - Queen"],
+            top_artists=["Queen"],
+        ),
+    ]
+    service = _make_service(subs)
+    searched: list[str] = []
+
+    catalog: dict[str, list[TrackRef]] = {
+        "Midnight City - M83": [
+            TrackRef(uri="spotify:track:m83-mc", name="Midnight City", artist="M83"),
+        ],
+        "Bohemian Rhapsody - Queen": [
+            TrackRef(uri="spotify:track:q-br", name="Bohemian Rhapsody", artist="Queen"),
+        ],
+        'artist:"M83"': [
+            TrackRef(uri="spotify:track:m83-mc", name="Midnight City", artist="M83"),
+            TrackRef(uri="spotify:track:m83-wait", name="Wait", artist="M83"),
+        ],
+        'artist:"Beyoncé"': [],
+        "Beyoncé": [
+            TrackRef(uri="spotify:track:cover", name="Halo", artist="Acoustic Cover Band"),
+            TrackRef(uri="spotify:track:bey-halo", name="Halo", artist="Beyonce"),
+        ],
+        'artist:"Queen"': [
+            TrackRef(uri="spotify:track:latifah", name="U.N.I.T.Y.", artist="Queen Latifah"),
+            TrackRef(uri="spotify:track:q-br", name="Bohemian Rhapsody", artist="Queen"),
+            TrackRef(uri="spotify:track:q-wwry", name="We Will Rock You", artist="Queen"),
+        ],
+    }
+
+    async def fake_search(query: str) -> list[TrackRef]:
+        searched.append(query)
+        return catalog.get(query, [])
+
+    qs = await service.generate_questions(
+        "qz1",
+        "host1",
+        max_questions=10,
+        seed=5,
+        track_searcher=fake_search,
+        question_mix=QuestionMix.ALL_MUSIC,
+    )
+
+    m83_song = next(q for q in qs if q.reveal_detail and "Midnight City" in q.reveal_detail)
+    m83_artist = next(
+        q for q in qs if q.category == RoundCategory.TOP_ARTIST and '"M83"' in q.prompt
+    )
+    bey_artist = next(
+        q for q in qs if q.category == RoundCategory.TOP_ARTIST and '"Beyoncé"' in q.prompt
+    )
+    queen_artist = next(
+        q for q in qs if q.category == RoundCategory.TOP_ARTIST and '"Queen"' in q.prompt
+    )
+
+    assert m83_song.track is not None and m83_song.track.uri == "spotify:track:m83-mc"
+    assert m83_artist.track is not None and m83_artist.track.uri == "spotify:track:m83-wait"
+    assert m83_artist.spoiler_shield is False
+
+    assert bey_artist.track is not None and bey_artist.track.uri == "spotify:track:bey-halo"
+    assert bey_artist.spoiler_shield is False
+
+    assert queen_artist.track is not None and queen_artist.track.uri == "spotify:track:q-wwry"
+    assert queen_artist.spoiler_shield is False
+    assert 'artist:"M83"' in searched
+    assert 'artist:"Beyoncé"' in searched and "Beyoncé" in searched
+
+
+@pytest.mark.asyncio
+async def test_auto_match_skips_spoiling_reverse_mc_and_most_shared_artist_questions() -> None:
+    # Alice and Eve share the same #1 artist and have no unique stats -> reverse-MC artist Q
+    # + group "Most shared artist" superlative question; neither should get a track.
+    subs = [
+        WrappedSubmission(
+            id="s1",
+            quiz_id="qz1",
+            nickname="Alice",
+            top_artists=["The Weeknd"],
+        ),
+        WrappedSubmission(
+            id="s2",
+            quiz_id="qz1",
+            nickname="Eve",
+            top_artists=["The Weeknd"],
+        ),
+        WrappedSubmission(
+            id="s3",
+            quiz_id="qz1",
+            nickname="Frank",
+            top_artists=["M83"],
+        ),
+    ]
+    service = _make_service(subs)
+    searched: list[str] = []
+
+    async def fake_search(query: str) -> list[TrackRef]:
+        searched.append(query)
+        return [
+            TrackRef(uri="spotify:track:wknd", name="Blinding Lights", artist="The Weeknd"),
+            TrackRef(uri="spotify:track:m83", name="Midnight City", artist="M83"),
+        ]
+
+    qs = await service.generate_questions(
+        "qz1",
+        "host1",
+        max_questions=10,
+        seed=7,
+        track_searcher=fake_search,
+        question_mix=QuestionMix.BALANCED,
+    )
+
+    reverse_artist_qs = [
+        q for q in qs if q.prompt.startswith("Who was ") and "#1 Artist" in q.prompt
+    ]
+    shared_artist_qs = [q for q in qs if "MOST Wrapped Top 5" in q.prompt]
+    assert reverse_artist_qs
+    assert shared_artist_qs
+    for q in [*reverse_artist_qs, *shared_artist_qs]:
+        assert q.track is None
+    assert all("Weeknd" not in q for q in searched)

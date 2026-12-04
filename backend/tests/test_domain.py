@@ -10,12 +10,13 @@ from wrapped_quiz.domain.entities import (
     PlayerState,
     Question,
     QuestionKind,
+    QuestionMix,
     RoundCategory,
     ScoringConfig,
     TrackRef,
     WrappedSubmission,
 )
-from wrapped_quiz.domain.quiz_generator import QuizGenerator, _match_track
+from wrapped_quiz.domain.quiz_generator import QuizGenerator, _match_artist_track, _match_track
 from wrapped_quiz.domain.scoring import ScoringEngine
 
 
@@ -247,6 +248,121 @@ def test_quiz_generator_fallback_covers_colliding_top_song_and_artist() -> None:
     assert covered == {"Alice", "Bob", "Charlie", "Dana", "Eve", "Frank"}
     for q in questions:
         q.validate()
+
+
+def test_question_mix_ratios_and_full_member_coverage() -> None:
+    subs = [
+        WrappedSubmission(
+            id=f"s{i}",
+            quiz_id="q1",
+            nickname=f"Member {i:02d}",
+            top_songs=[f"Song {i}A", f"Song {i}B", f"Song {i}C"],
+            top_artists=[f"Artist {i}A", f"Artist {i}B", "Shared Pop Star"],
+            top_genres=[f"Genre {i}", "Indie Pop"],
+            minutes_listened=20000 + i * 2000,
+            listening_age=20 + i,
+            sound_status=f"Status {i}",
+            listening_place=f"Place {i}",
+            listening_power=600 + i * 25,
+        )
+        for i in range(10)
+    ]
+    all_nicks = {s.nickname for s in subs}
+    music_cats = {RoundCategory.TOP_SONG_MYSTERY, RoundCategory.TOP_ARTIST}
+
+    counts_by_mix: dict[QuestionMix, int] = {}
+    for mix in (QuestionMix.BALANCED, QuestionMix.MUSIC_HEAVY, QuestionMix.ALL_MUSIC):
+        qs = QuizGenerator().generate("q1", subs, max_questions=20, seed=11, question_mix=mix)
+        assert len(qs) == 20
+        assert {q.subject_nickname for q in qs if q.subject_nickname} == all_nicks
+        counts_by_mix[mix] = sum(1 for q in qs if q.category in music_cats)
+
+    assert counts_by_mix[QuestionMix.BALANCED] == 8
+    assert counts_by_mix[QuestionMix.MUSIC_HEAVY] >= 13
+    assert counts_by_mix[QuestionMix.ALL_MUSIC] >= 17
+    assert (
+        counts_by_mix[QuestionMix.BALANCED]
+        < counts_by_mix[QuestionMix.MUSIC_HEAVY]
+        < counts_by_mix[QuestionMix.ALL_MUSIC]
+    )
+
+
+def test_primary_top1_songs_and_artists_prioritized_over_secondary() -> None:
+    subs = [
+        WrappedSubmission(
+            id=f"s{i}",
+            quiz_id="q1",
+            nickname=f"Member {i}",
+            top_songs=[f"Top1 Song {i}", f"Top2 Song {i}"],
+            top_artists=[f"Top1 Artist {i}", f"Top2 Artist {i}"],
+        )
+        for i in range(4)
+    ]
+
+    # With 8 questions in ALL_MUSIC, all #1 songs and #1 artists should be chosen before #2s
+    qs_small = QuizGenerator().generate(
+        "q1", subs, max_questions=8, seed=3, question_mix=QuestionMix.ALL_MUSIC
+    )
+    song_qs = [q for q in qs_small if q.category == RoundCategory.TOP_SONG_MYSTERY]
+    artist_qs = [q for q in qs_small if q.category == RoundCategory.TOP_ARTIST]
+    top1_songs_picked = sum(1 for q in song_qs if "#1 Song" in q.prompt)
+    top2_songs_picked = sum(1 for q in song_qs if "Top 5 Songs" in q.prompt)
+    top1_artists_picked = sum(1 for q in artist_qs if "#1 Artist" in q.prompt)
+    top2_artists_picked = sum(1 for q in artist_qs if "Top 5 Artists" in q.prompt)
+    if top2_songs_picked > 0:
+        assert top1_songs_picked == 4
+    if top2_artists_picked > 0:
+        assert top1_artists_picked == 4
+
+    # Larger deck draws secondary #2 songs and #2 artists once #1s are exhausted
+    qs_large = QuizGenerator().generate(
+        "q1", subs, max_questions=16, seed=3, question_mix=QuestionMix.ALL_MUSIC
+    )
+    assert len(qs_large) == 16
+    assert sum(1 for q in qs_large if "Top 5 Songs" in q.prompt) == 4
+    assert sum(1 for q in qs_large if "Top 5 Artists" in q.prompt) == 4
+
+
+def test_match_artist_track_accent_punctuation_and_exclusions() -> None:
+    bey = TrackRef(uri="spotify:track:bey", name="Halo", artist="Beyonce")
+    daft = TrackRef(uri="spotify:track:daft", name="Get Lucky", artist="Daft Punk, Pharrell")
+    tyler = TrackRef(
+        uri="spotify:track:tyler", name="See You Again", artist="Tyler, The Creator, Kali Uchis"
+    )
+    latifah = TrackRef(uri="spotify:track:latifah", name="U.N.I.T.Y.", artist="Queen Latifah")
+    queen1 = TrackRef(uri="spotify:track:q1", name="Bohemian Rhapsody", artist="Queen")
+    queen2 = TrackRef(uri="spotify:track:q2", name="We Will Rock You", artist="Queen")
+    tracks = [latifah, queen1, queen2, bey, daft, tyler]
+
+    assert _match_artist_track("Beyoncé", tracks) == bey
+    assert _match_artist_track("Daft Punk", tracks) == daft
+    assert _match_artist_track("Tyler, The Creator", tracks) == tyler
+    assert _match_artist_track("Queen", tracks) == queen1
+    assert _match_artist_track("Queen", tracks, exclude_uris={queen1.uri}) == queen2
+    assert _match_artist_track("Queen", [latifah]) is None
+
+
+def test_playlist_matching_attaches_unused_artist_track_without_spoiling_mystery_song() -> None:
+    subs = _sample_submissions()
+    m83_mystery = TrackRef(uri="spotify:track:m83-mc", name="Midnight City", artist="M83")
+    m83_other = TrackRef(uri="spotify:track:m83-wait", name="Wait", artist="M83")
+
+    qs = QuizGenerator().generate(
+        "q1",
+        subs,
+        max_questions=15,
+        seed=42,
+        playlist_tracks=[m83_mystery, m83_other],
+        question_mix=QuestionMix.MUSIC_HEAVY,
+    )
+    m83_song_q = next(q for q in qs if q.reveal_detail and "Midnight City" in q.reveal_detail)
+    m83_artist_q = next(
+        q for q in qs if q.category == RoundCategory.TOP_ARTIST and '"M83"' in q.prompt
+    )
+    assert m83_song_q.track == m83_mystery
+    assert m83_song_q.spoiler_shield is True
+    assert m83_artist_q.track == m83_other
+    assert m83_artist_q.spoiler_shield is False
 
 
 def test_scoring_multiple_choice_speed_bonus_and_toggle() -> None:

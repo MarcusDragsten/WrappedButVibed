@@ -301,6 +301,7 @@ async def generate_questions(
             playlist_tracks=playlist_tracks,
             seed=body.seed,
             track_searcher=track_searcher,
+            question_mix=body.question_mix,
         )
         return [QuestionResponseSchema.from_domain(q) for q in qs]
     except HTTPException:

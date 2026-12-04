@@ -493,7 +493,7 @@ def test_generate_questions_auto_searches_spotify_when_connected(tmp_path: Path)
         assert missing_q["track"] is None
         assert len(search_calls) == 2
 
-        # auto_search_spotify=False skips Spotify search completely
+        # auto_search_spotify=False skips Spotify search completely and accepts question_mix
         search_calls.clear()
         res_off = client.post(
             f"/api/quizzes/{quiz['id']}/questions/generate",
@@ -502,6 +502,7 @@ def test_generate_questions_auto_searches_spotify_when_connected(tmp_path: Path)
                 "replace_existing": True,
                 "seed": 4,
                 "auto_search_spotify": False,
+                "question_mix": "balanced",
             },
         )
         assert res_off.status_code == 200

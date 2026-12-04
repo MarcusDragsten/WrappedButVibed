@@ -25,10 +25,12 @@ import { SpotifyTrackPicker } from '../components/SpotifyTrackPicker';
 import { SubmissionDetailsPanel } from '../components/SubmissionDetailsPanel';
 import {
   CATEGORY_LABELS,
+  QUESTION_MIX_OPTIONS,
   type AuthState,
   type ImportPreview,
   type Question,
   type QuestionKind,
+  type QuestionMix,
   type Quiz,
   type RoundCategory,
   type ScoringConfig,
@@ -114,6 +116,7 @@ export function QuizStudioPage() {
   const [maxGen, setMaxGen] = useState(15);
   const maxGenEdited = useRef(false);
   const [genPlaylistId, setGenPlaylistId] = useState('');
+  const [questionMix, setQuestionMix] = useState<QuestionMix>('music_heavy');
 
   // Submission inspect/edit state
   const [expandedSubIds, setExpandedSubIds] = useState<Record<string, boolean>>({});
@@ -235,16 +238,28 @@ export function QuizStudioPage() {
         replace_existing: true,
         playlist_id: genPlaylistId || null,
         auto_search_spotify: true,
+        question_mix: questionMix,
       });
       setQuestions(qs);
       const songQs = qs.filter(isSongPlaybackQuestion);
-      const matchedCount = songQs.filter((q) => Boolean(q.track)).length;
-      const missingCount = songQs.length - matchedCount;
-      let summary = `Generated ${qs.length} balanced Wrapped 2026 questions`;
+      const matchedSongQs = songQs.filter((q) => Boolean(q.track)).length;
+      const missingSongQs = songQs.length - matchedSongQs;
+      const artistQs = qs.filter(
+        (q) => q.category === 'top_artist' && q.prompt.startsWith('Who had "')
+      );
+      const matchedArtistQs = artistQs.filter((q) => Boolean(q.track)).length;
+      let summary = `Generated ${qs.length} Wrapped 2026 questions`;
+      const matchParts: string[] = [];
       if (songQs.length > 0) {
-        summary += ` · ${matchedCount}/${songQs.length} song questions matched`;
-        if (missingCount > 0) {
-          summary += ` (${missingCount} missing ${missingCount === 1 ? 'song' : 'songs'})`;
+        matchParts.push(`${matchedSongQs}/${songQs.length} songs`);
+      }
+      if (matchedArtistQs > 0) {
+        matchParts.push(`${matchedArtistQs}/${artistQs.length} artist tracks`);
+      }
+      if (matchParts.length > 0) {
+        summary += ` · Matched ${matchParts.join(', ')}`;
+        if (missingSongQs > 0) {
+          summary += ` (${missingSongQs} missing ${missingSongQs === 1 ? 'song' : 'songs'})`;
         }
       }
       setNotice(`${summary}.`);
@@ -611,6 +626,18 @@ export function QuizStudioPage() {
                       ))}
                     </select>
                   )}
+                  <select
+                    aria-label="Question mix"
+                    value={questionMix}
+                    onChange={(e) => setQuestionMix(e.target.value as QuestionMix)}
+                    className="rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                  >
+                    {QUESTION_MIX_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
                   <input
                     type="number"
                     min={3}
@@ -787,7 +814,19 @@ export function QuizStudioPage() {
                     </span>
                   ))}
               </div>
-              <div className="flex gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <select
+                  aria-label="Question mix"
+                  value={questionMix}
+                  onChange={(e) => setQuestionMix(e.target.value as QuestionMix)}
+                  className="rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                >
+                  {QUESTION_MIX_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
                 <button
                   type="button"
                   onClick={handleGenerate}
