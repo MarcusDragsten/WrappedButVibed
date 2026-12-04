@@ -4,6 +4,7 @@ import random
 import re
 import uuid
 from collections import Counter
+from dataclasses import dataclass
 
 from wrapped_quiz.domain.entities import (
     Question,
@@ -14,6 +15,12 @@ from wrapped_quiz.domain.entities import (
 )
 
 
+@dataclass(frozen=True)
+class SongTarget:
+    query: str
+    masked_subtitle: str | None = None
+
+
 def _norm(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
 
@@ -22,7 +29,30 @@ def _has_phrase(part: str, text: str) -> bool:
     return bool(part and text) and f" {part} " in f" {text} "
 
 
-def _match_track(song_text: str | None, tracks: list[TrackRef]) -> TrackRef | None:
+def _token_overlap_ratio(needle_tokens: set[str], candidate_tokens: set[str]) -> float:
+    if not needle_tokens or not candidate_tokens:
+        return 0.0
+    hits = sum(
+        1
+        for nt in needle_tokens
+        if nt in candidate_tokens
+        or (
+            len(nt) >= 4
+            and any(
+                len(ct) >= 4 and (ct.startswith(nt) or nt.startswith(ct))
+                for ct in candidate_tokens
+            )
+        )
+    )
+    return hits / len(needle_tokens)
+
+
+def _match_track(
+    song_text: str | None,
+    tracks: list[TrackRef],
+    *,
+    fallback_top_result: bool = False,
+) -> TrackRef | None:
     if not song_text or not tracks:
         return None
     needle = _norm(song_text)
@@ -73,7 +103,23 @@ def _match_track(song_text: str | None, tracks: list[TrackRef]) -> TrackRef | No
         t_full = _norm(f"{t.name} {t.artist}")
         if (t_name and t_name in needle) or needle in t_full:
             return t
+
+    if fallback_top_result:
+        needle_tokens = set(needle.split())
+        best_track: TrackRef | None = None
+        best_score = 0.0
+        for t in tracks:
+            cand_tokens = set(_norm(f"{t.name} {t.artist}").split())
+            score = _token_overlap_ratio(needle_tokens, cand_tokens)
+            if score > best_score:
+                best_score = score
+                best_track = t
+        if best_track is not None and best_score >= 0.5:
+            return best_track
     return None
+
+
+match_track = _match_track
 
 
 def _pick_options(
@@ -100,16 +146,34 @@ class QuizGenerator:
         seed: int | None = None,
         playlist_tracks: list[TrackRef] | None = None,
     ) -> list[Question]:
+        ordered, _ = self.generate_with_song_targets(
+            quiz_id=quiz_id,
+            submissions=submissions,
+            max_questions=max_questions,
+            seed=seed,
+            playlist_tracks=playlist_tracks,
+        )
+        return ordered
+
+    def generate_with_song_targets(
+        self,
+        quiz_id: str,
+        submissions: list[WrappedSubmission],
+        max_questions: int = 15,
+        seed: int | None = None,
+        playlist_tracks: list[TrackRef] | None = None,
+    ) -> tuple[list[Question], dict[str, SongTarget]]:
         if len(submissions) < 2:
             raise ValueError("Need at least 2 contestant submissions to generate a quiz.")
 
         rng = random.Random(seed)
         tracks = playlist_tracks or []
         nicknames = [s.nickname for s in submissions]
+        song_targets: dict[str, SongTarget] = {}
 
         buckets: dict[RoundCategory, list[Question]] = {
             RoundCategory.TOP_SONG_MYSTERY: self._build_song_rounds(
-                quiz_id, submissions, nicknames, tracks, rng
+                quiz_id, submissions, nicknames, tracks, rng, song_targets
             ),
             RoundCategory.TOP_ARTIST: self._build_artist_rounds(
                 quiz_id, submissions, nicknames, rng
@@ -118,7 +182,7 @@ class QuizGenerator:
                 quiz_id, submissions, nicknames, rng
             ),
             RoundCategory.VIBE_CARDS: self._build_vibe_rounds(
-                quiz_id, submissions, nicknames, tracks, rng
+                quiz_id, submissions, nicknames, tracks, rng, song_targets
             ),
             RoundCategory.SUPERLATIVES_GENRES: self._build_superlative_rounds(
                 quiz_id, submissions, nicknames, rng
@@ -128,7 +192,9 @@ class QuizGenerator:
         for bucket in buckets.values():
             rng.shuffle(bucket)
 
-        self._add_fallback_candidates(quiz_id, submissions, nicknames, tracks, buckets, rng)
+        self._add_fallback_candidates(
+            quiz_id, submissions, nicknames, tracks, buckets, rng, song_targets
+        )
 
         order = [
             RoundCategory.TOP_SONG_MYSTERY,
@@ -181,9 +247,14 @@ class QuizGenerator:
                 member_counts[chosen.subject_nickname] += 1
 
         ordered = self._interleave(selected, rng)
+        selected_ids: set[str] = set()
         for pos, q in enumerate(ordered):
             q.position = pos
-        return ordered
+            selected_ids.add(q.id)
+        selected_targets = {
+            qid: target for qid, target in song_targets.items() if qid in selected_ids
+        }
+        return ordered, selected_targets
 
     def _interleave(self, questions: list[Question], rng: random.Random) -> list[Question]:
         pool = list(questions)
@@ -232,6 +303,7 @@ class QuizGenerator:
         tracks: list[TrackRef],
         buckets: dict[RoundCategory, list[Question]],
         rng: random.Random,
+        song_targets: dict[str, SongTarget],
     ) -> None:
         covered = {
             q.subject_nickname
@@ -291,6 +363,7 @@ class QuizGenerator:
                 artist_pool=artist_pool,
                 genre_pool=genre_pool,
                 rng=rng,
+                song_targets=song_targets,
             )
             if q is not None:
                 buckets[q.category].append(q)
@@ -312,13 +385,19 @@ class QuizGenerator:
         artist_pool: list[str],
         genre_pool: list[str],
         rng: random.Random,
+        song_targets: dict[str, SongTarget],
     ) -> Question | None:
         for song in sub.top_songs[1:]:
             if _norm(song) and all_song_counts[_norm(song)] == 1:
                 matched = _match_track(song, tracks)
                 opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
+                qid = str(uuid.uuid4())
+                song_targets[qid] = SongTarget(
+                    query=song,
+                    masked_subtitle="Track masked until reveal.",
+                )
                 return Question(
-                    id=str(uuid.uuid4()),
+                    id=qid,
                     quiz_id=quiz_id,
                     position=0,
                     category=RoundCategory.TOP_SONG_MYSTERY,
@@ -404,8 +483,10 @@ class QuizGenerator:
         if sub.audio_twin_gift_song and gift_counts[_norm(sub.audio_twin_gift_song)] == 1:
             matched = _match_track(sub.audio_twin_gift_song, tracks)
             opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
+            qid = str(uuid.uuid4())
+            song_targets[qid] = SongTarget(query=sub.audio_twin_gift_song)
             return Question(
-                id=str(uuid.uuid4()),
+                id=qid,
                 quiz_id=quiz_id,
                 position=0,
                 category=RoundCategory.VIBE_CARDS,
@@ -523,6 +604,7 @@ class QuizGenerator:
         nicknames: list[str],
         tracks: list[TrackRef],
         rng: random.Random,
+        song_targets: dict[str, SongTarget],
     ) -> list[Question]:
         questions: list[Question] = []
         song_counts = Counter(_norm(s.top_songs[0]) for s in submissions if s.top_songs)
@@ -534,9 +616,14 @@ class QuizGenerator:
                 detail = f"#1 Song: {song}"
                 if sub.top_song_play_count:
                     detail += f" ({sub.top_song_play_count:,} streams in 2026)"
+                qid = str(uuid.uuid4())
+                song_targets[qid] = SongTarget(
+                    query=song,
+                    masked_subtitle="Listen closely — track details are masked until reveal.",
+                )
                 questions.append(
                     Question(
-                        id=str(uuid.uuid4()),
+                        id=qid,
                         quiz_id=quiz_id,
                         position=0,
                         category=RoundCategory.TOP_SONG_MYSTERY,
@@ -561,9 +648,14 @@ class QuizGenerator:
                 if intro_counts[_norm(sub.intro_track)] == 1:
                     matched = _match_track(sub.intro_track, tracks)
                     opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
+                    qid = str(uuid.uuid4())
+                    song_targets[qid] = SongTarget(
+                        query=sub.intro_track,
+                        masked_subtitle="Track masked until reveal.",
+                    )
                     questions.append(
                         Question(
-                            id=str(uuid.uuid4()),
+                            id=qid,
                             quiz_id=quiz_id,
                             position=0,
                             category=RoundCategory.TOP_SONG_MYSTERY,
@@ -722,6 +814,7 @@ class QuizGenerator:
         nicknames: list[str],
         tracks: list[TrackRef],
         rng: random.Random,
+        song_targets: dict[str, SongTarget],
     ) -> list[Question]:
         questions: list[Question] = []
 
@@ -795,9 +888,12 @@ class QuizGenerator:
                     else ""
                 )
                 matched = _match_track(sub.audio_twin_gift_song, tracks)
+                qid = str(uuid.uuid4())
+                if sub.audio_twin_gift_song:
+                    song_targets[qid] = SongTarget(query=sub.audio_twin_gift_song)
                 questions.append(
                     Question(
-                        id=str(uuid.uuid4()),
+                        id=qid,
                         quiz_id=quiz_id,
                         position=0,
                         category=RoundCategory.VIBE_CARDS,

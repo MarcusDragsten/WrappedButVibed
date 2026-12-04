@@ -1,6 +1,7 @@
 import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
@@ -55,6 +56,37 @@ const IMPORT_FIELDS: { key: string; label: string }[] = [
   { key: 'top_album', label: 'Top Album' },
   { key: 'top_podcast', label: 'Top Podcast' },
 ];
+
+function isSongPlaybackQuestion(q: Pick<Question, 'category' | 'spoiler_shield' | 'subtitle'>): boolean {
+  if (q.spoiler_shield) return true;
+  return q.category === 'top_song_mystery' && q.subtitle !== 'Pick the right #1 track';
+}
+
+function extractExpectedSong(q: Pick<Question, 'subtitle' | 'reveal_detail'>): string | null {
+  const sub = q.subtitle?.trim() ?? '';
+  const subMatch = sub.match(/^(?:Mystery #1 Track|First song of 2026|Top 5 Track):\s*"(.+)"$/);
+  if (subMatch?.[1]) return subMatch[1].trim();
+
+  const detail = q.reveal_detail?.trim() ?? '';
+  const detailMatch =
+    detail.match(
+      /^(?:#1 Song|Intro Track|.+?'s Top 5 Song):\s*(.+?)(?:\s*\([\d,]+\s+streams in 2026\))?$/
+    ) ??
+    detail.match(/Gift song:\s*"(.+)"$/) ??
+    detail.match(/Audio Twin gift:\s*(.+)$/);
+  return detailMatch?.[1]?.trim() || null;
+}
+
+function maskSpoilerSubtitle(subtitle: string | null | undefined, spoilerShield: boolean): string | null | undefined {
+  if (!spoilerShield || !subtitle) return subtitle;
+  if (subtitle.startsWith('Mystery #1 Track:')) {
+    return 'Listen closely — track details are masked until reveal.';
+  }
+  if (subtitle.startsWith('First song of 2026:') || subtitle.startsWith('Top 5 Track:')) {
+    return 'Track masked until reveal.';
+  }
+  return subtitle;
+}
 
 export function QuizStudioPage() {
   const { quizId = '' } = useParams();
@@ -202,9 +234,20 @@ export function QuizStudioPage() {
         max_questions: Math.min(60, Math.max(1, maxGen)),
         replace_existing: true,
         playlist_id: genPlaylistId || null,
+        auto_search_spotify: true,
       });
       setQuestions(qs);
-      setNotice(`Generated ${qs.length} balanced Wrapped 2026 questions.`);
+      const songQs = qs.filter(isSongPlaybackQuestion);
+      const matchedCount = songQs.filter((q) => Boolean(q.track)).length;
+      const missingCount = songQs.length - matchedCount;
+      let summary = `Generated ${qs.length} balanced Wrapped 2026 questions`;
+      if (songQs.length > 0) {
+        summary += ` · ${matchedCount}/${songQs.length} song questions matched`;
+        if (missingCount > 0) {
+          summary += ` (${missingCount} missing ${missingCount === 1 ? 'song' : 'songs'})`;
+        }
+      }
+      setNotice(`${summary}.`);
       setTab('questions');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Generation failed.');
@@ -356,6 +399,9 @@ export function QuizStudioPage() {
   const coveredMembers = uniqueMembers.filter((nick) => (memberCounts.get(nick) ?? 0) > 0);
   const uncoveredMembers = uniqueMembers.filter((nick) => (memberCounts.get(nick) ?? 0) === 0);
   const allCovered = uniqueMembers.length > 0 && uncoveredMembers.length === 0;
+  const songQuestions = questions.filter(isSongPlaybackQuestion);
+  const matchedSongCount = songQuestions.filter((q) => Boolean(q.track)).length;
+  const missingSongCount = songQuestions.length - matchedSongCount;
 
   return (
     <div className="min-h-screen bg-[#0B0D0E] text-[#F5F7F5]">
@@ -584,7 +630,7 @@ export function QuizStudioPage() {
                     className="inline-flex items-center gap-2 rounded-lg bg-[#1ED760] px-4 py-2.5 text-sm font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-40"
                   >
                     <Sparkles className="h-4 w-4" aria-hidden="true" />
-                    Generate Quiz
+                    {busy ? 'Generating...' : 'Generate Quiz'}
                   </button>
                   {submissions.length > 0 && (
                     <button
@@ -725,7 +771,22 @@ export function QuizStudioPage() {
         {tab === 'questions' && (
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
-              <h2 className="text-2xl font-bold">Question Deck ({questions.length})</h2>
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="text-2xl font-bold">Question Deck ({questions.length})</h2>
+                {songQuestions.length > 0 &&
+                  (missingSongCount > 0 ? (
+                    <span className="inline-flex items-center gap-1.5 rounded border border-[#F5B82E]/60 bg-[#F5B82E]/15 px-2.5 py-1 text-xs font-semibold text-[#F5B82E]">
+                      <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                      {matchedSongCount}/{songQuestions.length} songs matched · {missingSongCount}{' '}
+                      missing {missingSongCount === 1 ? 'song' : 'songs'}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 rounded border border-[#1ED760]/40 bg-[#1D2226] px-2.5 py-1 text-xs font-semibold text-[#1ED760]">
+                      <Music className="h-3.5 w-3.5" aria-hidden="true" />
+                      {matchedSongCount}/{songQuestions.length} songs matched
+                    </span>
+                  ))}
+              </div>
               <div className="flex gap-3">
                 <button
                   type="button"
@@ -734,7 +795,7 @@ export function QuizStudioPage() {
                   className="inline-flex items-center gap-2 rounded-lg border border-[#3D474F] bg-[#1D2226] px-4 py-2.5 text-sm font-semibold hover:border-[#1ED760] disabled:opacity-40"
                 >
                   <Sparkles className="h-4 w-4 text-[#1ED760]" aria-hidden="true" />
-                  Regenerate from Stats
+                  {busy ? 'Generating...' : 'Regenerate from Stats'}
                 </button>
                 <button
                   type="button"
@@ -1003,7 +1064,9 @@ export function QuizStudioPage() {
                         className="inline-flex items-center gap-2 rounded-lg border border-[#3D474F] bg-[#1D2226] px-4 py-2 text-sm font-semibold hover:border-[#1ED760]"
                       >
                         <Music className="h-4 w-4 text-[#1ED760]" aria-hidden="true" />
-                        {draft.track ? `Track: ${draft.track.name}` : 'Attach Spotify Track'}
+                        {draft.track
+                          ? `Track: ${draft.track.name}${draft.track.artist ? ` — ${draft.track.artist}` : ''}`
+                          : 'Attach Spotify Track'}
                       </button>
                       {draft.track && (
                         <button
@@ -1056,76 +1119,98 @@ export function QuizStudioPage() {
               </div>
             ) : (
               <div className="divide-y divide-[#2A3137] rounded-2xl border border-[#2A3137] bg-[#14171A]">
-                {questions.map((q, idx) => (
-                  <div
-                    key={q.id}
-                    className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-                        <span className="tabular-nums-mono rounded bg-[#1D2226] px-2 py-0.5 text-[#1ED760]">
-                          Q{idx + 1}
-                        </span>
-                        <span className="rounded bg-[#1D2226] px-2 py-0.5 text-[#B3BDB8]">
-                          {CATEGORY_LABELS[q.category]}
-                        </span>
-                        {q.spoiler_shield && (
-                          <span className="inline-flex items-center gap-1 rounded bg-[#1D2226] px-2 py-0.5 text-[#F5B82E]">
-                            <Shield className="h-3 w-3" aria-hidden="true" />
-                            Spoiler Shield
+                {questions.map((q, idx) => {
+                  const isSongQ = isSongPlaybackQuestion(q);
+                  const missingSong = !q.track && isSongQ;
+                  const expectedSong = missingSong ? extractExpectedSong(q) : null;
+                  return (
+                    <div
+                      key={q.id}
+                      className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                          <span className="tabular-nums-mono rounded bg-[#1D2226] px-2 py-0.5 text-[#1ED760]">
+                            Q{idx + 1}
                           </span>
-                        )}
-                        {q.track && (
-                          <span className="inline-flex items-center gap-1 rounded bg-[#1D2226] px-2 py-0.5 text-[#1ED760]">
-                            <Music className="h-3 w-3" aria-hidden="true" />
-                            {q.track.name} ({Math.floor(q.track.start_ms / 1000)}s)
+                          <span className="rounded bg-[#1D2226] px-2 py-0.5 text-[#B3BDB8]">
+                            {CATEGORY_LABELS[q.category]}
                           </span>
+                          {q.spoiler_shield && (
+                            <span className="inline-flex items-center gap-1 rounded bg-[#1D2226] px-2 py-0.5 text-[#F5B82E]">
+                              <Shield className="h-3 w-3" aria-hidden="true" />
+                              Spoiler Shield
+                            </span>
+                          )}
+                          {q.track ? (
+                            <span className="inline-flex items-center gap-1 rounded bg-[#1D2226] px-2 py-0.5 text-[#1ED760]">
+                              <Music className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              {q.track.name}
+                              {q.track.artist ? ` — ${q.track.artist}` : ''} (
+                              {Math.floor(q.track.start_ms / 1000)}s)
+                            </span>
+                          ) : missingSong ? (
+                            <span className="inline-flex items-center gap-1 rounded border border-[#F5B82E]/60 bg-[#F5B82E]/15 px-2 py-0.5 text-[#F5B82E]">
+                              <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              Missing song
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded border border-[#2A3137] bg-[#0B0D0E] px-2 py-0.5 font-medium text-[#8B9690]">
+                              No song
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-base font-bold text-[#F5F7F5]">{q.prompt}</p>
+                        {expectedSong && (
+                          <p className="text-xs text-[#F5B82E]">
+                            Expected song:{' '}
+                            <span className="font-medium text-[#F5F7F5]">{expectedSong}</span>
+                          </p>
                         )}
+                        <p className="text-sm text-[#8B9690]">
+                          {q.kind === 'multiple_choice'
+                            ? `Answer: ${q.options[q.correct_option_index ?? 0] ?? '—'} · Options: ${q.options.join(' / ')}`
+                            : `Closest guess target: ${q.correct_numeric_value} ${q.numeric_unit ?? ''}`}
+                        </p>
                       </div>
-                      <p className="text-base font-bold text-[#F5F7F5]">{q.prompt}</p>
-                      <p className="text-sm text-[#8B9690]">
-                        {q.kind === 'multiple_choice'
-                          ? `Answer: ${q.options[q.correct_option_index ?? 0] ?? '—'} · Options: ${q.options.join(' / ')}`
-                          : `Closest guess target: ${q.correct_numeric_value} ${q.numeric_unit ?? ''}`}
-                      </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => moveQuestion(idx, -1)}
+                          disabled={idx === 0}
+                          aria-label="Move question up"
+                          className="rounded-lg border border-[#2A3137] p-2 text-[#B3BDB8] hover:border-[#3D474F] disabled:opacity-30"
+                        >
+                          <ArrowUp className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveQuestion(idx, 1)}
+                          disabled={idx === questions.length - 1}
+                          aria-label="Move question down"
+                          className="rounded-lg border border-[#2A3137] p-2 text-[#B3BDB8] hover:border-[#3D474F] disabled:opacity-30"
+                        >
+                          <ArrowDown className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startEditQuestion(q)}
+                          className="rounded-lg border border-[#3D474F] bg-[#1D2226] px-3 py-2 text-sm font-semibold hover:border-[#1ED760]"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteQuestion(q.id)}
+                          aria-label="Delete question"
+                          className="rounded-lg border border-[#2A3137] p-2 text-[#8B9690] hover:border-[#E84545] hover:text-[#E84545]"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => moveQuestion(idx, -1)}
-                        disabled={idx === 0}
-                        aria-label="Move question up"
-                        className="rounded-lg border border-[#2A3137] p-2 text-[#B3BDB8] hover:border-[#3D474F] disabled:opacity-30"
-                      >
-                        <ArrowUp className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => moveQuestion(idx, 1)}
-                        disabled={idx === questions.length - 1}
-                        aria-label="Move question down"
-                        className="rounded-lg border border-[#2A3137] p-2 text-[#B3BDB8] hover:border-[#3D474F] disabled:opacity-30"
-                      >
-                        <ArrowDown className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => startEditQuestion(q)}
-                        className="rounded-lg border border-[#3D474F] bg-[#1D2226] px-3 py-2 text-sm font-semibold hover:border-[#1ED760]"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteQuestion(q.id)}
-                        aria-label="Delete question"
-                        className="rounded-lg border border-[#2A3137] p-2 text-[#8B9690] hover:border-[#E84545] hover:text-[#E84545]"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1261,8 +1346,13 @@ export function QuizStudioPage() {
         <SpotifyTrackPicker
           spotifyConnected={Boolean(auth?.host?.spotify_connected)}
           initialTrack={draft.track}
+          initialQuery={!draft.track ? (extractExpectedSong(draft) ?? '') : ''}
           onSelect={(track: TrackRef) => {
-            setDraft({ ...draft, track });
+            setDraft({
+              ...draft,
+              track,
+              subtitle: maskSpoilerSubtitle(draft.subtitle, draft.spoiler_shield),
+            });
             setPickerOpen(false);
           }}
           onClose={() => setPickerOpen(false)}

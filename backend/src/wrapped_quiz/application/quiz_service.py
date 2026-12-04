@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 import secrets
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
+from typing import Protocol
 
 from wrapped_quiz.domain.entities import (
     Question,
@@ -13,7 +16,13 @@ from wrapped_quiz.domain.entities import (
     WrappedSubmission,
 )
 from wrapped_quiz.domain.ports import QuestionRepository, QuizRepository, SubmissionRepository
-from wrapped_quiz.domain.quiz_generator import QuizGenerator
+from wrapped_quiz.domain.quiz_generator import QuizGenerator, SongTarget, match_track
+
+logger = logging.getLogger(__name__)
+
+
+class TrackSearcher(Protocol):
+    async def __call__(self, query: str) -> list[TrackRef]: ...
 
 _SUBMISSION_LIST_FIELDS = ("top_songs", "top_artists", "top_genres")
 _SUBMISSION_STR_FIELDS = (
@@ -201,16 +210,20 @@ class QuizService:
         replace_existing: bool = True,
         playlist_tracks: list[TrackRef] | None = None,
         seed: int | None = None,
+        track_searcher: TrackSearcher | None = None,
     ) -> list[Question]:
         await self.get_quiz_for_host(quiz_id, host_id)
         submissions = await self._submissions.list_by_quiz(quiz_id)
-        generated = self._generator.generate(
+        generated, song_targets = self._generator.generate_with_song_targets(
             quiz_id=quiz_id,
             submissions=submissions,
             max_questions=max_questions,
             seed=seed,
             playlist_tracks=playlist_tracks,
         )
+        if track_searcher is not None:
+            await self._auto_match_tracks(generated, song_targets, track_searcher)
+
         if replace_existing:
             return await self._questions.replace_all(quiz_id, generated)
 
@@ -220,6 +233,53 @@ class QuizService:
             q.position = offset + i
             await self._questions.create(q)
         return await self._questions.list_by_quiz(quiz_id)
+
+    async def _auto_match_tracks(
+        self,
+        questions: list[Question],
+        song_targets: dict[str, SongTarget],
+        track_searcher: TrackSearcher,
+    ) -> None:
+        unmatched = [
+            (q, song_targets[q.id])
+            for q in questions
+            if q.track is None and q.id in song_targets and song_targets[q.id].query.strip()
+        ]
+        if not unmatched:
+            return
+
+        unique_queries: dict[str, str] = {}
+        for _, target in unmatched:
+            raw = target.query.strip()
+            unique_queries.setdefault(raw.lower(), raw)
+
+        sem = asyncio.Semaphore(4)
+        cache: dict[str, list[TrackRef]] = {}
+        rate_limited = False
+
+        async def _lookup(key: str, raw_query: str) -> None:
+            nonlocal rate_limited
+            async with sem:
+                if rate_limited:
+                    cache[key] = []
+                    return
+                try:
+                    cache[key] = await track_searcher(raw_query)
+                except Exception as exc:
+                    if getattr(exc, "status_code", None) == 429:
+                        rate_limited = True
+                    logger.warning("Best-effort track search failed for %r: %s", raw_query, exc)
+                    cache[key] = []
+
+        await asyncio.gather(*(_lookup(k, raw) for k, raw in unique_queries.items()))
+
+        for q, target in unmatched:
+            candidates = cache.get(target.query.strip().lower()) or []
+            best = match_track(target.query, candidates, fallback_top_result=True)
+            if best is not None:
+                q.track = best
+                if target.masked_subtitle is not None:
+                    q.subtitle = target.masked_subtitle
 
     async def add_question(self, quiz_id: str, host_id: str, question: Question) -> Question:
         await self.get_quiz_for_host(quiz_id, host_id)

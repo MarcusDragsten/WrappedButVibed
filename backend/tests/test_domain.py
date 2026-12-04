@@ -149,6 +149,14 @@ def test_match_track_disambiguates_title_and_artist() -> None:
     assert _match_track("Hello", tracks) == lionel
     assert _match_track("Hello - Unknown Cover", tracks) == lionel
 
+    # Search fallback matches relevant variations and rejects unrelated results
+    unrelated = [TrackRef(uri="spotify:track:rand", name="Completely Different", artist="Nobody")]
+    assert (
+        _match_track("Get Lucky (feat. Pharrell) - Daft Punk", [daft], fallback_top_result=True)
+        == daft
+    )
+    assert _match_track("zzzzqqqqxxxx", unrelated, fallback_top_result=True) is None
+
 
 def test_quiz_generator_requires_at_least_two_submissions() -> None:
     with pytest.raises(ValueError, match="at least 2"):

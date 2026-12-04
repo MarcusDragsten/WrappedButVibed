@@ -4,7 +4,12 @@ import json
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
-from wrapped_quiz.application.quiz_service import ForbiddenError, NotFoundError, QuizService
+from wrapped_quiz.application.quiz_service import (
+    ForbiddenError,
+    NotFoundError,
+    QuizService,
+    TrackSearcher,
+)
 from wrapped_quiz.domain.entities import SOUND_STATUS_CHOICES, TrackRef
 from wrapped_quiz.infrastructure.spotify import SpotifyAPIError, SpotifyClient
 from wrapped_quiz.infrastructure.tabular_import import (
@@ -279,6 +284,15 @@ async def generate_questions(
             except SpotifyAPIError as exc:
                 raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
+        track_searcher: TrackSearcher | None = None
+        if body.auto_search_spotify and host.spotify_access_token:
+            access_token = host.spotify_access_token
+
+            async def _search_tracks(query: str) -> list[TrackRef]:
+                return await spotify.search_tracks(access_token, query, limit=5)
+
+            track_searcher = _search_tracks
+
         qs = await service.generate_questions(
             quiz_id,
             host.host_id,
@@ -286,6 +300,7 @@ async def generate_questions(
             replace_existing=body.replace_existing,
             playlist_tracks=playlist_tracks,
             seed=body.seed,
+            track_searcher=track_searcher,
         )
         return [QuestionResponseSchema.from_domain(q) for q in qs]
     except HTTPException:

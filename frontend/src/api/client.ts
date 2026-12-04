@@ -182,7 +182,12 @@ export const api = {
     request<Question[]>(`/api/quizzes/${quizId}/questions`),
   generateQuestions: (
     quizId: string,
-    opts: { max_questions: number; replace_existing: boolean; playlist_id?: string | null }
+    opts: {
+      max_questions: number;
+      replace_existing: boolean;
+      playlist_id?: string | null;
+      auto_search_spotify?: boolean;
+    }
   ) =>
     request<Question[]>(`/api/quizzes/${quizId}/questions/generate`, {
       method: 'POST',

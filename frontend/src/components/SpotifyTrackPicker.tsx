@@ -6,6 +6,7 @@ import type { SpotifyPlaylist, TrackRef } from '../types/models';
 interface SpotifyTrackPickerProps {
   spotifyConnected: boolean;
   initialTrack?: TrackRef | null;
+  initialQuery?: string;
   onSelect: (track: TrackRef) => void;
   onClose: () => void;
 }
@@ -13,13 +14,14 @@ interface SpotifyTrackPickerProps {
 export function SpotifyTrackPicker({
   spotifyConnected,
   initialTrack,
+  initialQuery = '',
   onSelect,
   onClose,
 }: SpotifyTrackPickerProps) {
   const [tab, setTab] = useState<'search' | 'playlists' | 'manual'>(
     spotifyConnected ? 'search' : 'manual'
   );
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<TrackRef[]>([]);
   const [playlists, setPlaylists] = useState<SpotifyPlaylist[]>([]);
   const [playlistTracks, setPlaylistTracks] = useState<TrackRef[]>([]);
