@@ -10,13 +10,20 @@ from typing import Protocol
 
 from wrapped_quiz.domain.entities import (
     Question,
+    QuestionMix,
     Quiz,
+    RoundCategory,
     ScoringConfig,
     TrackRef,
     WrappedSubmission,
 )
 from wrapped_quiz.domain.ports import QuestionRepository, QuizRepository, SubmissionRepository
-from wrapped_quiz.domain.quiz_generator import QuizGenerator, SongTarget, match_track
+from wrapped_quiz.domain.quiz_generator import (
+    QuizGenerator,
+    SongTarget,
+    match_artist_track,
+    match_track,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -211,6 +218,7 @@ class QuizService:
         playlist_tracks: list[TrackRef] | None = None,
         seed: int | None = None,
         track_searcher: TrackSearcher | None = None,
+        question_mix: QuestionMix = QuestionMix.MUSIC_HEAVY,
     ) -> list[Question]:
         await self.get_quiz_for_host(quiz_id, host_id)
         submissions = await self._submissions.list_by_quiz(quiz_id)
@@ -220,6 +228,7 @@ class QuizService:
             max_questions=max_questions,
             seed=seed,
             playlist_tracks=playlist_tracks,
+            question_mix=question_mix,
         )
         if track_searcher is not None:
             await self._auto_match_tracks(generated, song_targets, track_searcher)
@@ -248,38 +257,85 @@ class QuizService:
         if not unmatched:
             return
 
-        unique_queries: dict[str, str] = {}
+        unique_lookups: dict[tuple[str, str], str] = {}
         for _, target in unmatched:
             raw = target.query.strip()
-            unique_queries.setdefault(raw.lower(), raw)
+            unique_lookups.setdefault((target.kind, raw.lower()), raw)
 
         sem = asyncio.Semaphore(4)
-        cache: dict[str, list[TrackRef]] = {}
+        cache: dict[tuple[str, str], list[TrackRef]] = {}
         rate_limited = False
 
-        async def _lookup(key: str, raw_query: str) -> None:
+        async def _safe_search(query: str) -> list[TrackRef]:
             nonlocal rate_limited
+            if rate_limited:
+                return []
+            try:
+                return await track_searcher(query)
+            except Exception as exc:
+                if getattr(exc, "status_code", None) == 429:
+                    rate_limited = True
+                logger.warning("Best-effort track search failed for %r: %s", query, exc)
+                return []
+
+        async def _lookup(key: tuple[str, str], raw_query: str) -> None:
+            kind, _ = key
             async with sem:
-                if rate_limited:
-                    cache[key] = []
-                    return
-                try:
-                    cache[key] = await track_searcher(raw_query)
-                except Exception as exc:
-                    if getattr(exc, "status_code", None) == 429:
-                        rate_limited = True
-                    logger.warning("Best-effort track search failed for %r: %s", raw_query, exc)
-                    cache[key] = []
+                if kind == "artist":
+                    safe_artist = raw_query.replace('"', "").strip()
+                    if not safe_artist:
+                        cache[key] = []
+                        return
+                    results = await _safe_search(f'artist:"{safe_artist}"')
+                    if (
+                        not rate_limited
+                        and match_artist_track(raw_query, results) is None
+                    ):
+                        fallback = await _safe_search(safe_artist)
+                        if fallback:
+                            results = results + fallback
+                    cache[key] = results
+                else:
+                    cache[key] = await _safe_search(raw_query)
 
-        await asyncio.gather(*(_lookup(k, raw) for k, raw in unique_queries.items()))
+        await asyncio.gather(*(_lookup(k, raw) for k, raw in unique_lookups.items()))
 
+        used_uris = {q.track.uri for q in questions if q.track is not None}
+        mystery_uris = {
+            q.track.uri
+            for q in questions
+            if q.track is not None
+            and (q.spoiler_shield or q.category == RoundCategory.TOP_SONG_MYSTERY)
+        }
+
+        # Match song targets first so artist defaults avoid duplicating mystery songs.
         for q, target in unmatched:
-            candidates = cache.get(target.query.strip().lower()) or []
+            if target.kind != "song":
+                continue
+            candidates = cache.get(("song", target.query.strip().lower())) or []
             best = match_track(target.query, candidates, fallback_top_result=True)
             if best is not None:
                 q.track = best
+                used_uris.add(best.uri)
+                if q.spoiler_shield or q.category == RoundCategory.TOP_SONG_MYSTERY:
+                    mystery_uris.add(best.uri)
                 if target.masked_subtitle is not None:
                     q.subtitle = target.masked_subtitle
+
+        for q, target in unmatched:
+            if target.kind != "artist":
+                continue
+            candidates = cache.get(("artist", target.query.strip().lower())) or []
+            best = match_artist_track(
+                target.query,
+                candidates,
+                exclude_uris=used_uris,
+                mystery_uris=mystery_uris,
+                allow_excluded_fallback=True,
+            )
+            if best is not None:
+                q.track = best
+                used_uris.add(best.uri)
 
     async def add_question(self, quiz_id: str, host_id: str, question: Question) -> Question:
         await self.get_quiz_for_host(quiz_id, host_id)

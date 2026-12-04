@@ -2,6 +2,7 @@ import type {
   AuthState,
   ImportPreview,
   Question,
+  QuestionMix,
   Quiz,
   ScoringConfig,
   SpotifyPlaylist,
@@ -187,6 +188,7 @@ export const api = {
       replace_existing: boolean;
       playlist_id?: string | null;
       auto_search_spotify?: boolean;
+      question_mix?: QuestionMix;
     }
   ) =>
     request<Question[]>(`/api/quizzes/${quizId}/questions/generate`, {

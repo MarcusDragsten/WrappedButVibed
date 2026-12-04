@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from wrapped_quiz.domain.entities import (
     Question,
     QuestionKind,
+    QuestionMix,
     Quiz,
     RoundCategory,
     ScoringConfig,
@@ -278,6 +279,7 @@ class GenerateQuestionsSchema(BaseModel):
     playlist_id: str | None = None
     seed: int | None = None
     auto_search_spotify: bool = True
+    question_mix: QuestionMix = QuestionMix.MUSIC_HEAVY
 
 
 class ReorderQuestionsSchema(BaseModel):

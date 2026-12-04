@@ -13,6 +13,12 @@ class RoundCategory(StrEnum):
     SUPERLATIVES_GENRES = "superlatives_genres"
 
 
+class QuestionMix(StrEnum):
+    MUSIC_HEAVY = "music_heavy"
+    ALL_MUSIC = "all_music"
+    BALANCED = "balanced"
+
+
 class QuestionKind(StrEnum):
     MULTIPLE_CHOICE = "multiple_choice"
     NUMERIC_GUESS = "numeric_guess"
