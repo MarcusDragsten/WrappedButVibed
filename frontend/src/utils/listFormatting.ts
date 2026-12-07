@@ -15,6 +15,13 @@ export function formatTopSongs(rows: SongRow[]): string[] {
     .slice(0, 5);
 }
 
+export function formatAlbumEntry(title: string, artist: string): string | null {
+  const t = title.trim();
+  const a = artist.trim();
+  if (t && a) return `${t} - ${a}`;
+  return t || a || null;
+}
+
 export function formatRankedList(rows: string[]): string[] {
   return rows
     .map((item) => item.trim())

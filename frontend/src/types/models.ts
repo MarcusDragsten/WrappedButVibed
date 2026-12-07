@@ -39,6 +39,7 @@ export interface TrackRef {
   album_image_url?: string | null;
   start_ms: number;
   external_url?: string | null;
+  album_name?: string | null;
 }
 
 export interface Quiz {

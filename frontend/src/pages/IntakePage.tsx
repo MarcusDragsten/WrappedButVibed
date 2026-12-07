@@ -2,7 +2,12 @@ import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CheckCircle2, Disc3, Loader2 } from 'lucide-react';
 import { api } from '../api/client';
-import { formatRankedList, formatTopSongs, type SongRow } from '../utils/listFormatting';
+import {
+  formatAlbumEntry,
+  formatRankedList,
+  formatTopSongs,
+  type SongRow,
+} from '../utils/listFormatting';
 
 const WAKEUP_NOTICE_DELAY_MS = 3500;
 const WAKEUP_NOTICE_TEXT =
@@ -37,7 +42,8 @@ export function IntakePage() {
   const [topArtists, setTopArtists] = useState<string[]>(emptyRankedRows);
   const [topGenres, setTopGenres] = useState<string[]>(emptyRankedRows);
   const [minutesListened, setMinutesListened] = useState('');
-  const [topAlbum, setTopAlbum] = useState('');
+  const [topAlbumTitle, setTopAlbumTitle] = useState('');
+  const [topAlbumArtist, setTopAlbumArtist] = useState('');
   const [topPodcast, setTopPodcast] = useState('');
   const [introTrack, setIntroTrack] = useState('');
   const [listeningAge, setListeningAge] = useState('');
@@ -114,7 +120,7 @@ export function IntakePage() {
       top_artists: formatRankedList(topArtists),
       top_genres: formatRankedList(topGenres),
       minutes_listened: minutesListened ? Number(minutesListened) : null,
-      top_album: topAlbum.trim() || null,
+      top_album: formatAlbumEntry(topAlbumTitle, topAlbumArtist),
       top_podcast: topPodcast.trim() || null,
       intro_track: introTrack.trim() || null,
       listening_age: listeningAge ? Number(listeningAge) : null,
@@ -153,7 +159,6 @@ export function IntakePage() {
       payload.intro_track !== null,
       payload.minutes_listened !== null,
       payload.listening_age !== null,
-      payload.top_album !== null,
       payload.top_podcast !== null,
       payload.sound_status !== null,
       payload.listening_place !== null,
@@ -483,19 +488,32 @@ export function IntakePage() {
                     className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
                   />
                 </div>
-                <div>
-                  <label htmlFor="in-album" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Top Album (optional)
-                  </label>
-                  <input
-                    id="in-album"
-                    value={topAlbum}
-                    onChange={(e) => setTopAlbum(e.target.value)}
-                    placeholder="Album title only"
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
-                  />
-                </div>
-                <div>
+                <fieldset className="sm:col-span-2 space-y-2">
+                  <legend className="block text-sm font-medium text-[#B3BDB8]">
+                    Top Album (optional — album title and artist)
+                  </legend>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <input
+                      id="in-album-title"
+                      aria-label="Top Album title"
+                      maxLength={100}
+                      value={topAlbumTitle}
+                      onChange={(e) => setTopAlbumTitle(e.target.value)}
+                      placeholder="Album title (e.g. Hurry Up, We're Dreaming)"
+                      className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                    />
+                    <input
+                      id="in-album-artist"
+                      aria-label="Top Album artist"
+                      maxLength={57}
+                      value={topAlbumArtist}
+                      onChange={(e) => setTopAlbumArtist(e.target.value)}
+                      placeholder="Artist (e.g. M83)"
+                      className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                    />
+                  </div>
+                </fieldset>
+                <div className="sm:col-span-2">
                   <label htmlFor="in-podcast" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
                     Top Podcast (optional)
                   </label>
@@ -508,9 +526,8 @@ export function IntakePage() {
                   />
                 </div>
                 <p className="sm:col-span-2 -mt-2 text-xs text-[#8B9690]">
-                  Top Album and Top Podcast are optional backup stats (used only if needed as
-                  fallback quiz questions). Just the album or podcast title is fine — no artist or
-                  host needed.
+                  Adding the artist for Top Album helps automatically play a top song from that
+                  album during the question. Top Podcast only needs the title (optional fallback).
                 </p>
               </div>
             </section>
@@ -724,6 +741,14 @@ export function IntakePage() {
                         {preview.top_genres.length} / 5
                       </dd>
                     </div>
+                    {preview.top_album && (
+                      <div className="flex items-center justify-between gap-4 py-2.5">
+                        <dt className="text-[#8B9690] shrink-0">Top Album</dt>
+                        <dd className="font-semibold text-[#F5F7F5] truncate">
+                          {preview.top_album}
+                        </dd>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between gap-4 py-2.5">
                       <dt className="text-[#8B9690]">Other stats filled</dt>
                       <dd className="tabular-nums-mono font-semibold text-[#F5F7F5]">

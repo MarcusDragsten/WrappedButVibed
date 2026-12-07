@@ -55,12 +55,22 @@ const IMPORT_FIELDS: { key: string; label: string }[] = [
   { key: 'top_artist_rank_pct', label: 'Top Artist Rank %' },
   { key: 'audio_twin_location', label: 'Audio Twin Location' },
   { key: 'audio_twin_gift_song', label: 'Audio Twin Gift Song (Title - Artist)' },
-  { key: 'top_album', label: 'Top Album' },
+  { key: 'top_album', label: 'Top Album (Album - Artist)' },
   { key: 'top_podcast', label: 'Top Podcast' },
 ];
 
-function isSongPlaybackQuestion(q: Pick<Question, 'category' | 'spoiler_shield' | 'subtitle'>): boolean {
+function isTopAlbumQuestion(q: Pick<Question, 'prompt' | 'subtitle'>): boolean {
+  return (
+    Boolean(q.subtitle?.startsWith('Top Album')) ||
+    q.prompt.startsWith('Whose #1 Album of 2026 was "')
+  );
+}
+
+function isSongPlaybackQuestion(
+  q: Pick<Question, 'category' | 'spoiler_shield' | 'prompt' | 'subtitle'>
+): boolean {
   if (q.spoiler_shield) return true;
+  if (isTopAlbumQuestion(q)) return true;
   return q.category === 'top_song_mystery' && q.subtitle !== 'Pick the right #1 track';
 }
 
@@ -72,7 +82,7 @@ function extractExpectedSong(q: Pick<Question, 'subtitle' | 'reveal_detail'>): s
   const detail = q.reveal_detail?.trim() ?? '';
   const detailMatch =
     detail.match(
-      /^(?:#1 Song|Intro Track|.+?'s Top 5 Song):\s*(.+?)(?:\s*\([\d,]+\s+streams in 2026\))?$/
+      /^(?:#1 Song|Intro Track|.+?'s Top 5 Song|.+?'s Top Album):\s*(.+?)(?:\s*\([\d,]+\s+streams in 2026\))?$/
     ) ??
     detail.match(/Gift song:\s*"(.+)"$/) ??
     detail.match(/Audio Twin gift:\s*(.+)$/);

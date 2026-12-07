@@ -71,6 +71,7 @@ class TrackRef:
     album_image_url: str | None = None
     start_ms: int = 0
     external_url: str | None = None
+    album_name: str | None = None
 
     def __post_init__(self) -> None:
         if self.start_ms < 0:

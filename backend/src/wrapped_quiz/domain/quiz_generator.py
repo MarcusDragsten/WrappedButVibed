@@ -46,7 +46,60 @@ QUESTION_MIX_WEIGHTS: dict[QuestionMix, dict[RoundCategory, float]] = {
 class SongTarget:
     query: str
     masked_subtitle: str | None = None
-    kind: Literal["song", "artist"] = "song"
+    kind: Literal["song", "artist", "album"] = "song"
+
+
+_PAIR_SEP_RE = re.compile(r"\s+[-–—]\s+|\s+by\s+", re.IGNORECASE)
+_ALBUM_EDITION_KEYWORDS = (
+    r"deluxe|remaster(?:ed)?|anniversary|edition|expanded|bonus|complete|special|"
+    r"version|explicit|clean|super|platinum|tour|standard|collector'?s?|reissue"
+)
+_ALBUM_PAREN_EDITION_RE = re.compile(
+    rf"\s*[\(\[]\s*[^)\]]*\b(?:{_ALBUM_EDITION_KEYWORDS})\b[^)\]]*[\)\]]",
+    re.IGNORECASE,
+)
+_ALBUM_DASH_EDITION_RE = re.compile(
+    rf"\s*[-–—:]\s*[^-–—:]*\b(?:{_ALBUM_EDITION_KEYWORDS})\b.*$",
+    re.IGNORECASE,
+)
+
+
+def parse_album_input(raw_album: str) -> tuple[str, str | None]:
+    text = raw_album.strip()
+    if not text:
+        return "", None
+    parts = _PAIR_SEP_RE.split(text, maxsplit=1)
+    if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+        return parts[0].strip(), parts[1].strip()
+    return text, None
+
+
+def _strip_album_edition(text: str) -> str:
+    stripped = _ALBUM_PAREN_EDITION_RE.sub("", text)
+    stripped = _ALBUM_DASH_EDITION_RE.sub("", stripped)
+    return stripped.strip()
+
+
+def _album_matches(needle_raw: str, candidate_album: str | None) -> bool:
+    if not needle_raw or not candidate_album:
+        return False
+    needle_norm = _norm(needle_raw)
+    cand_norm = _norm(candidate_album)
+    if not needle_norm or not cand_norm:
+        return False
+    if cand_norm == needle_norm:
+        return True
+    needle_base = _norm(_strip_album_edition(needle_raw)) or needle_norm
+    cand_base = _norm(_strip_album_edition(candidate_album)) or cand_norm
+    if cand_base == needle_base:
+        return True
+    needle_no_the = _strip_leading_the(needle_base)
+    cand_no_the = _strip_leading_the(cand_base)
+    if needle_no_the and cand_no_the == needle_no_the:
+        return True
+    if len(needle_no_the) >= 4 and _has_phrase(needle_no_the, cand_norm):
+        return True
+    return len(cand_no_the) >= 4 and _has_phrase(cand_no_the, needle_norm)
 
 
 def _norm(text: str) -> str:
@@ -113,6 +166,43 @@ def _match_artist_track(
 
 
 match_artist_track = _match_artist_track
+
+
+def _match_album_track(
+    raw_album: str | None,
+    tracks: list[TrackRef],
+    *,
+    exclude_uris: set[str] | None = None,
+    mystery_uris: set[str] | None = None,
+    allow_excluded_fallback: bool = False,
+) -> TrackRef | None:
+    if not raw_album or not tracks:
+        return None
+    album_title, artist_hint = parse_album_input(raw_album)
+    if not album_title:
+        return None
+    matching = [
+        t
+        for t in tracks
+        if _album_matches(album_title, t.album_name)
+        and (not artist_hint or _artist_matches(artist_hint, t.artist))
+    ]
+    if not matching:
+        return None
+    mystery = mystery_uris or set()
+    blocked = (exclude_uris or set()) | mystery
+    for t in matching:
+        if t.uri not in blocked:
+            return t
+    if not allow_excluded_fallback:
+        return None
+    for t in matching:
+        if t.uri not in mystery:
+            return t
+    return matching[0]
+
+
+match_album_track = _match_album_track
 
 
 def _has_phrase(part: str, text: str) -> bool:
@@ -265,14 +355,14 @@ class QuizGenerator:
         tracks = playlist_tracks or []
         nicknames = [s.nickname for s in submissions]
         song_targets: dict[str, SongTarget] = {}
-        secondary_ids: set[str] = set()
+        priority_tiers: dict[str, int] = {}
 
         buckets: dict[RoundCategory, list[Question]] = {
             RoundCategory.TOP_SONG_MYSTERY: self._build_song_rounds(
-                quiz_id, submissions, nicknames, tracks, rng, song_targets, secondary_ids
+                quiz_id, submissions, nicknames, tracks, rng, song_targets, priority_tiers
             ),
             RoundCategory.TOP_ARTIST: self._build_artist_rounds(
-                quiz_id, submissions, nicknames, rng, song_targets, secondary_ids
+                quiz_id, submissions, nicknames, rng, song_targets, priority_tiers
             ),
             RoundCategory.MINUTES_AND_AGE: self._build_minutes_and_age_rounds(
                 quiz_id, submissions, nicknames, rng
@@ -329,7 +419,7 @@ class QuizGenerator:
             cat_counts[best_cat] += 1
             member_counts[nick] += 1
 
-        # Pass 2: fill remaining slots by weighted deficit, keeping #1/Intro ahead of #2-#5
+        # Pass 2: fill remaining slots by weighted deficit, keeping #1 ahead of tier 1 & #2-#5
         while len(selected) < max_questions and any(buckets.values()):
             non_empty = [cat for cat in order if buckets[cat]]
             best_cat = min(
@@ -340,7 +430,7 @@ class QuizGenerator:
             pick_idx = min(
                 range(len(bucket)),
                 key=lambda i: (
-                    1 if bucket[i].id in secondary_ids else 0,
+                    priority_tiers.get(bucket[i].id, 0),
                     -1
                     if bucket[i].subject_nickname is None
                     else member_counts[bucket[i].subject_nickname],
@@ -363,13 +453,36 @@ class QuizGenerator:
 
         if tracks:
             used_uris = {q.track.uri for q in ordered if q.track is not None}
+            mystery_uris = {
+                q.track.uri
+                for q in ordered
+                if q.track is not None
+                and (q.spoiler_shield or q.category == RoundCategory.TOP_SONG_MYSTERY)
+            }
+            for q in ordered:
+                if q.track is not None:
+                    continue
+                target = selected_targets.get(q.id)
+                if target is not None and target.kind == "album":
+                    matched = _match_album_track(
+                        target.query,
+                        tracks,
+                        exclude_uris=used_uris,
+                        mystery_uris=mystery_uris,
+                    )
+                    if matched is not None:
+                        q.track = matched
+                        used_uris.add(matched.uri)
             for q in ordered:
                 if q.track is not None:
                     continue
                 target = selected_targets.get(q.id)
                 if target is not None and target.kind == "artist":
                     matched = _match_artist_track(
-                        target.query, tracks, exclude_uris=used_uris
+                        target.query,
+                        tracks,
+                        exclude_uris=used_uris,
+                        mystery_uris=mystery_uris,
                     )
                     if matched is not None:
                         q.track = matched
@@ -439,7 +552,9 @@ class QuizGenerator:
             _norm(art) for s in submissions for art in s.top_artists if _norm(art)
         )
         album_counts = Counter(
-            _norm(s.top_album) for s in submissions if s.top_album and _norm(s.top_album)
+            _norm(parse_album_input(s.top_album)[0])
+            for s in submissions
+            if s.top_album and _norm(parse_album_input(s.top_album)[0])
         )
         podcast_counts = Counter(
             _norm(s.top_podcast) for s in submissions if s.top_podcast and _norm(s.top_podcast)
@@ -550,21 +665,12 @@ class QuizGenerator:
                     subject_nickname=sub.nickname,
                 )
 
-        if sub.top_album and album_counts[_norm(sub.top_album)] == 1:
-            opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
-            return Question(
-                id=str(uuid.uuid4()),
-                quiz_id=quiz_id,
-                position=0,
-                category=RoundCategory.VIBE_CARDS,
-                kind=QuestionKind.MULTIPLE_CHOICE,
-                prompt=f'Whose #1 Album of 2026 was "{sub.top_album}"?',
-                subtitle="Top Album",
-                options=opts,
-                correct_option_index=correct_idx,
-                reveal_detail=f"{sub.nickname}'s Top Album: {sub.top_album}",
-                subject_nickname=sub.nickname,
-            )
+        if sub.top_album:
+            album_key = _norm(parse_album_input(sub.top_album)[0])
+            if album_key and album_counts[album_key] == 1:
+                return self._build_top_album_question(
+                    quiz_id, sub, nicknames, rng, song_targets
+                )
 
         if sub.top_podcast and podcast_counts[_norm(sub.top_podcast)] == 1:
             opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
@@ -724,10 +830,11 @@ class QuizGenerator:
         tracks: list[TrackRef],
         rng: random.Random,
         song_targets: dict[str, SongTarget],
-        secondary_ids: set[str],
+        priority_tiers: dict[str, int],
     ) -> list[Question]:
-        primary: list[Question] = []
-        secondary: list[Question] = []
+        tier0: list[Question] = []  # #1 Song
+        tier1: list[Question] = []  # Intro Track
+        tier2: list[Question] = []  # #2-#5 Songs
         song_counts = Counter(
             _norm(s.top_songs[0]) for s in submissions if s.top_songs and _norm(s.top_songs[0])
         )
@@ -754,7 +861,8 @@ class QuizGenerator:
                     query=song,
                     masked_subtitle="Listen closely — track details are masked until reveal.",
                 )
-                primary.append(
+                priority_tiers[qid] = 0
+                tier0.append(
                     Question(
                         id=qid,
                         quiz_id=quiz_id,
@@ -786,7 +894,8 @@ class QuizGenerator:
                     query=sub.intro_track,
                     masked_subtitle="Track masked until reveal.",
                 )
-                primary.append(
+                priority_tiers[qid] = 1
+                tier1.append(
                     Question(
                         id=qid,
                         quiz_id=quiz_id,
@@ -823,8 +932,8 @@ class QuizGenerator:
                     query=song,
                     masked_subtitle="Track masked until reveal.",
                 )
-                secondary_ids.add(qid)
-                secondary.append(
+                priority_tiers[qid] = 2
+                tier2.append(
                     Question(
                         id=qid,
                         quiz_id=quiz_id,
@@ -844,9 +953,44 @@ class QuizGenerator:
                     )
                 )
 
-        rng.shuffle(primary)
-        rng.shuffle(secondary)
-        return primary + secondary
+        rng.shuffle(tier0)
+        rng.shuffle(tier1)
+        rng.shuffle(tier2)
+        return tier0 + tier1 + tier2
+
+    def _build_top_album_question(
+        self,
+        quiz_id: str,
+        sub: WrappedSubmission,
+        nicknames: list[str],
+        rng: random.Random,
+        song_targets: dict[str, SongTarget],
+    ) -> Question:
+        raw_album = (sub.top_album or "").strip()
+        album_title, artist_hint = parse_album_input(raw_album)
+        opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
+        qid = str(uuid.uuid4())
+        song_targets[qid] = SongTarget(query=raw_album, kind="album")
+        prompt = (
+            f'Whose #1 Album of 2026 was "{album_title}" by {artist_hint}?'
+            if artist_hint
+            else f'Whose #1 Album of 2026 was "{album_title}"?'
+        )
+        subtitle = f"Top Album · {artist_hint}" if artist_hint else "Top Album"
+        reveal_album = f"{album_title} — {artist_hint}" if artist_hint else album_title
+        return Question(
+            id=qid,
+            quiz_id=quiz_id,
+            position=0,
+            category=RoundCategory.TOP_ARTIST,
+            kind=QuestionKind.MULTIPLE_CHOICE,
+            prompt=prompt,
+            subtitle=subtitle,
+            options=opts,
+            correct_option_index=correct_idx,
+            reveal_detail=f"{sub.nickname}'s Top Album: {reveal_album}",
+            subject_nickname=sub.nickname,
+        )
 
     def _build_artist_rounds(
         self,
@@ -855,10 +999,11 @@ class QuizGenerator:
         nicknames: list[str],
         rng: random.Random,
         song_targets: dict[str, SongTarget],
-        secondary_ids: set[str],
+        priority_tiers: dict[str, int],
     ) -> list[Question]:
-        primary: list[Question] = []
-        secondary: list[Question] = []
+        tier0: list[Question] = []  # #1 Artist
+        tier1: list[Question] = []  # Top Album
+        tier2: list[Question] = []  # #2-#5 Artists
         artist_counts = Counter(
             _norm(s.top_artists[0])
             for s in submissions
@@ -867,7 +1012,20 @@ class QuizGenerator:
         all_artist_counts = Counter(
             _norm(art) for s in submissions for art in s.top_artists if _norm(art)
         )
+        album_counts = Counter(
+            _norm(parse_album_input(s.top_album)[0])
+            for s in submissions
+            if s.top_album and _norm(parse_album_input(s.top_album)[0])
+        )
         for sub in submissions:
+            if sub.top_album:
+                album_key = _norm(parse_album_input(sub.top_album)[0])
+                if album_key and album_counts[album_key] == 1:
+                    album_q = self._build_top_album_question(
+                        quiz_id, sub, nicknames, rng, song_targets
+                    )
+                    priority_tiers[album_q.id] = 1
+                    tier1.append(album_q)
             if not sub.top_artists:
                 continue
             artist = sub.top_artists[0]
@@ -880,7 +1038,8 @@ class QuizGenerator:
                     card_bits.append(f"Top {sub.top_artist_rank_pct:g}% globally")
                 qid = str(uuid.uuid4())
                 song_targets[qid] = SongTarget(query=artist, kind="artist")
-                primary.append(
+                priority_tiers[qid] = 0
+                tier0.append(
                     Question(
                         id=qid,
                         quiz_id=quiz_id,
@@ -905,8 +1064,8 @@ class QuizGenerator:
                 opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
                 qid = str(uuid.uuid4())
                 song_targets[qid] = SongTarget(query=alt_artist, kind="artist")
-                secondary_ids.add(qid)
-                secondary.append(
+                priority_tiers[qid] = 2
+                tier2.append(
                     Question(
                         id=qid,
                         quiz_id=quiz_id,
@@ -922,9 +1081,10 @@ class QuizGenerator:
                     )
                 )
 
-        rng.shuffle(primary)
-        rng.shuffle(secondary)
-        return primary + secondary
+        rng.shuffle(tier0)
+        rng.shuffle(tier1)
+        rng.shuffle(tier2)
+        return tier0 + tier1 + tier2
 
     def _build_minutes_and_age_rounds(
         self,
