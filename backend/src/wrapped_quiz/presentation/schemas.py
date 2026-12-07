@@ -119,6 +119,9 @@ class SubmissionCreateSchema(BaseModel):
     top_song_play_count: int | None = Field(default=None, ge=0, le=100000)
     top_artists: list[str] = Field(default_factory=list, max_length=5)
     top_genres: list[str] = Field(default_factory=list, max_length=5)
+    genres_count: int | None = Field(default=None, ge=0, le=10000)
+    songs_count: int | None = Field(default=None, ge=0, le=500000)
+    artists_count: int | None = Field(default=None, ge=0, le=500000)
     minutes_listened: int | None = Field(default=None, ge=0, le=527040)
     top_album: str | None = Field(default=None, max_length=160)
     top_podcast: str | None = Field(default=None, max_length=160)
@@ -129,6 +132,7 @@ class SubmissionCreateSchema(BaseModel):
     year_as_book: str | None = Field(default=None, max_length=160)
     listening_power: int | None = Field(default=None, ge=1, le=1000)
     top_artist_rank_pct: float | None = Field(default=None, gt=0.0, le=100.0)
+    top_artist_global_fan_rank: int | None = Field(default=None, ge=1, le=500000000)
     audio_twin_location: str | None = Field(default=None, max_length=120)
     audio_twin_gift_song: str | None = Field(default=None, max_length=160)
 
@@ -141,6 +145,9 @@ class SubmissionCreateSchema(BaseModel):
             top_song_play_count=self.top_song_play_count,
             top_artists=self.top_artists,
             top_genres=self.top_genres,
+            genres_count=self.genres_count,
+            songs_count=self.songs_count,
+            artists_count=self.artists_count,
             minutes_listened=self.minutes_listened,
             top_album=self.top_album or None,
             top_podcast=self.top_podcast or None,
@@ -151,6 +158,7 @@ class SubmissionCreateSchema(BaseModel):
             year_as_book=self.year_as_book or None,
             listening_power=self.listening_power,
             top_artist_rank_pct=self.top_artist_rank_pct,
+            top_artist_global_fan_rank=self.top_artist_global_fan_rank,
             audio_twin_location=self.audio_twin_location or None,
             audio_twin_gift_song=self.audio_twin_gift_song or None,
         )
@@ -162,6 +170,9 @@ class SubmissionUpdateSchema(BaseModel):
     top_song_play_count: int | None = Field(default=None, ge=0, le=100000)
     top_artists: list[str] | None = Field(default=None, max_length=5)
     top_genres: list[str] | None = Field(default=None, max_length=5)
+    genres_count: int | None = Field(default=None, ge=0, le=10000)
+    songs_count: int | None = Field(default=None, ge=0, le=500000)
+    artists_count: int | None = Field(default=None, ge=0, le=500000)
     minutes_listened: int | None = Field(default=None, ge=0, le=527040)
     top_album: str | None = Field(default=None, max_length=160)
     top_podcast: str | None = Field(default=None, max_length=160)
@@ -172,6 +183,7 @@ class SubmissionUpdateSchema(BaseModel):
     year_as_book: str | None = Field(default=None, max_length=160)
     listening_power: int | None = Field(default=None, ge=1, le=1000)
     top_artist_rank_pct: float | None = Field(default=None, gt=0.0, le=100.0)
+    top_artist_global_fan_rank: int | None = Field(default=None, ge=1, le=500000000)
     audio_twin_location: str | None = Field(default=None, max_length=120)
     audio_twin_gift_song: str | None = Field(default=None, max_length=160)
 
@@ -192,6 +204,9 @@ class SubmissionResponseSchema(SubmissionCreateSchema):
             top_song_play_count=s.top_song_play_count,
             top_artists=s.top_artists,
             top_genres=s.top_genres,
+            genres_count=s.genres_count,
+            songs_count=s.songs_count,
+            artists_count=s.artists_count,
             minutes_listened=s.minutes_listened,
             top_album=s.top_album,
             top_podcast=s.top_podcast,
@@ -202,6 +217,7 @@ class SubmissionResponseSchema(SubmissionCreateSchema):
             year_as_book=s.year_as_book,
             listening_power=s.listening_power,
             top_artist_rank_pct=s.top_artist_rank_pct,
+            top_artist_global_fan_rank=s.top_artist_global_fan_rank,
             audio_twin_location=s.audio_twin_location,
             audio_twin_gift_song=s.audio_twin_gift_song,
         )

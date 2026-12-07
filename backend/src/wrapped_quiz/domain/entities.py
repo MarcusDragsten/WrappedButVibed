@@ -88,6 +88,9 @@ class WrappedSubmission:
     top_song_play_count: int | None = None
     top_artists: list[str] = field(default_factory=list)
     top_genres: list[str] = field(default_factory=list)
+    genres_count: int | None = None
+    songs_count: int | None = None
+    artists_count: int | None = None
     minutes_listened: int | None = None
     top_album: str | None = None
     top_podcast: str | None = None
@@ -98,6 +101,7 @@ class WrappedSubmission:
     year_as_book: str | None = None
     listening_power: int | None = None
     top_artist_rank_pct: float | None = None
+    top_artist_global_fan_rank: int | None = None
     audio_twin_location: str | None = None
     audio_twin_gift_song: str | None = None
 
@@ -109,6 +113,12 @@ class WrappedSubmission:
         self.top_artists = [a.strip() for a in self.top_artists if a and a.strip()][:5]
         self.top_genres = [g.strip() for g in self.top_genres if g and g.strip()][:5]
 
+        if self.genres_count is not None and not 0 <= self.genres_count <= 10000:
+            raise ValueError("genres_count must be between 0 and 10000.")
+        if self.songs_count is not None and not 0 <= self.songs_count <= 500000:
+            raise ValueError("songs_count must be between 0 and 500000.")
+        if self.artists_count is not None and not 0 <= self.artists_count <= 500000:
+            raise ValueError("artists_count must be between 0 and 500000.")
         if self.minutes_listened is not None and not 0 <= self.minutes_listened <= 527040:
             raise ValueError("minutes_listened must be between 0 and 527040.")
         if self.top_song_play_count is not None and not 0 <= self.top_song_play_count <= 100000:
@@ -119,12 +129,20 @@ class WrappedSubmission:
             raise ValueError("listening_power must be between 1 and 1000.")
         if self.top_artist_rank_pct is not None and not 0.0 < self.top_artist_rank_pct <= 100.0:
             raise ValueError("top_artist_rank_pct must be between 0 and 100.")
+        if (
+            self.top_artist_global_fan_rank is not None
+            and not 1 <= self.top_artist_global_fan_rank <= 500000000
+        ):
+            raise ValueError("top_artist_global_fan_rank must be between 1 and 500000000.")
 
         has_stat = any(
             [
                 self.top_songs,
                 self.top_artists,
                 self.top_genres,
+                self.genres_count is not None,
+                self.songs_count is not None,
+                self.artists_count is not None,
                 self.minutes_listened is not None,
                 self.top_album,
                 self.top_podcast,
@@ -134,6 +152,7 @@ class WrappedSubmission:
                 self.listening_place,
                 self.year_as_book,
                 self.listening_power is not None,
+                self.top_artist_global_fan_rank is not None,
                 self.audio_twin_location,
                 self.audio_twin_gift_song,
             ]

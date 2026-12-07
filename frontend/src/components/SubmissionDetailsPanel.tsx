@@ -24,6 +24,9 @@ interface SubmissionDraft {
   intro_track: string;
   top_artists: string;
   top_genres: string;
+  genres_count: string;
+  songs_count: string;
+  artists_count: string;
   minutes_listened: string;
   listening_age: string;
   top_album: string;
@@ -33,6 +36,7 @@ interface SubmissionDraft {
   year_as_book: string;
   listening_power: string;
   top_artist_rank_pct: string;
+  top_artist_global_fan_rank: string;
   audio_twin_location: string;
   audio_twin_gift_song: string;
 }
@@ -45,6 +49,9 @@ function toDraft(s: Submission): SubmissionDraft {
     intro_track: s.intro_track ?? '',
     top_artists: s.top_artists.join('\n'),
     top_genres: s.top_genres.join('\n'),
+    genres_count: s.genres_count != null ? String(s.genres_count) : '',
+    songs_count: s.songs_count != null ? String(s.songs_count) : '',
+    artists_count: s.artists_count != null ? String(s.artists_count) : '',
     minutes_listened: s.minutes_listened != null ? String(s.minutes_listened) : '',
     listening_age: s.listening_age != null ? String(s.listening_age) : '',
     top_album: s.top_album ?? '',
@@ -54,6 +61,8 @@ function toDraft(s: Submission): SubmissionDraft {
     year_as_book: s.year_as_book ?? '',
     listening_power: s.listening_power != null ? String(s.listening_power) : '',
     top_artist_rank_pct: s.top_artist_rank_pct != null ? String(s.top_artist_rank_pct) : '',
+    top_artist_global_fan_rank:
+      s.top_artist_global_fan_rank != null ? String(s.top_artist_global_fan_rank) : '',
     audio_twin_location: s.audio_twin_location ?? '',
     audio_twin_gift_song: s.audio_twin_gift_song ?? '',
   };
@@ -133,6 +142,9 @@ export function SubmissionDetailsPanel({
       intro_track: draft.intro_track.trim() || null,
       top_artists: splitNewlines(draft.top_artists),
       top_genres: splitNewlines(draft.top_genres),
+      genres_count: parseOptionalNumber(draft.genres_count),
+      songs_count: parseOptionalNumber(draft.songs_count),
+      artists_count: parseOptionalNumber(draft.artists_count),
       minutes_listened: parseOptionalNumber(draft.minutes_listened),
       listening_age: parseOptionalNumber(draft.listening_age),
       top_album: draft.top_album.trim() || null,
@@ -142,6 +154,7 @@ export function SubmissionDetailsPanel({
       year_as_book: draft.year_as_book.trim() || null,
       listening_power: parseOptionalNumber(draft.listening_power),
       top_artist_rank_pct: parseOptionalNumber(draft.top_artist_rank_pct),
+      top_artist_global_fan_rank: parseOptionalNumber(draft.top_artist_global_fan_rank),
       audio_twin_location: draft.audio_twin_location.trim() || null,
       audio_twin_gift_song: draft.audio_twin_gift_song.trim() || null,
     };
@@ -166,7 +179,7 @@ export function SubmissionDetailsPanel({
           <h3 className="text-sm font-bold text-[#F5F7F5]">
             Edit Submission — {submission.nickname}
           </h3>
-          <span className="text-xs text-[#8B9690]">All 17 Wrapped 2026 fields</span>
+          <span className="text-xs text-[#8B9690]">All 21 Wrapped 2026 fields</span>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -252,6 +265,51 @@ export function SubmissionDetailsPanel({
               onChange={(e) => setDraft({ ...draft, top_genres: e.target.value })}
               placeholder={'Synthpop\nIndie Rock\nHouse'}
               className={inputCls}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-genres-count`} className={labelCls}>
+              Genres Listened To
+            </label>
+            <input
+              id={`${idPrefix}-genres-count`}
+              type="number"
+              min={0}
+              max={10000}
+              value={draft.genres_count}
+              onChange={(e) => setDraft({ ...draft, genres_count: e.target.value })}
+              className={`tabular-nums-mono ${inputCls}`}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-songs-count`} className={labelCls}>
+              Songs Listened To
+            </label>
+            <input
+              id={`${idPrefix}-songs-count`}
+              type="number"
+              min={0}
+              max={500000}
+              value={draft.songs_count}
+              onChange={(e) => setDraft({ ...draft, songs_count: e.target.value })}
+              className={`tabular-nums-mono ${inputCls}`}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-artists-count`} className={labelCls}>
+              Artists Listened To
+            </label>
+            <input
+              id={`${idPrefix}-artists-count`}
+              type="number"
+              min={0}
+              max={500000}
+              value={draft.artists_count}
+              onChange={(e) => setDraft({ ...draft, artists_count: e.target.value })}
+              className={`tabular-nums-mono ${inputCls}`}
             />
           </div>
 
@@ -411,6 +469,24 @@ export function SubmissionDetailsPanel({
           </div>
 
           <div>
+            <label htmlFor={`${idPrefix}-fan-rank`} className={labelCls}>
+              Top Artist Global Fan #
+            </label>
+            <input
+              id={`${idPrefix}-fan-rank`}
+              type="number"
+              min={1}
+              max={500000000}
+              value={draft.top_artist_global_fan_rank}
+              onChange={(e) =>
+                setDraft({ ...draft, top_artist_global_fan_rank: e.target.value })
+              }
+              placeholder="e.g. 2628758"
+              className={`tabular-nums-mono ${inputCls}`}
+            />
+          </div>
+
+          <div>
             <label htmlFor={`${idPrefix}-twin-loc`} className={labelCls}>
               Audio Twin Location
             </label>
@@ -550,6 +626,27 @@ export function SubmissionDetailsPanel({
               </dd>
             </div>
             <DetailItem
+              label="Genres Listened To"
+              value={
+                submission.genres_count != null ? submission.genres_count.toLocaleString() : null
+              }
+              mono
+            />
+            <DetailItem
+              label="Songs Listened To"
+              value={
+                submission.songs_count != null ? submission.songs_count.toLocaleString() : null
+              }
+              mono
+            />
+            <DetailItem
+              label="Artists Listened To"
+              value={
+                submission.artists_count != null ? submission.artists_count.toLocaleString() : null
+              }
+              mono
+            />
+            <DetailItem
               label="Minutes Listened"
               value={
                 submission.minutes_listened != null
@@ -590,6 +687,15 @@ export function SubmissionDetailsPanel({
               value={
                 submission.top_artist_rank_pct != null
                   ? `Top ${submission.top_artist_rank_pct}%`
+                  : null
+              }
+              mono
+            />
+            <DetailItem
+              label="Top Artist Global Fan #"
+              value={
+                submission.top_artist_global_fan_rank != null
+                  ? `#${submission.top_artist_global_fan_rank.toLocaleString()}`
                   : null
               }
               mono

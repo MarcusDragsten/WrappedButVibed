@@ -61,6 +61,9 @@ export interface Submission {
   top_song_play_count?: number | null;
   top_artists: string[];
   top_genres: string[];
+  genres_count?: number | null;
+  songs_count?: number | null;
+  artists_count?: number | null;
   minutes_listened?: number | null;
   top_album?: string | null;
   top_podcast?: string | null;
@@ -71,6 +74,7 @@ export interface Submission {
   year_as_book?: string | null;
   listening_power?: number | null;
   top_artist_rank_pct?: number | null;
+  top_artist_global_fan_rank?: number | null;
   audio_twin_location?: string | null;
   audio_twin_gift_song?: string | null;
 }

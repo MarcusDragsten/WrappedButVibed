@@ -1,6 +1,6 @@
-import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { CheckCircle2, Disc3, Loader2 } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Disc3, HelpCircle, Loader2 } from 'lucide-react';
 import { api } from '../api/client';
 import {
   formatAlbumEntry,
@@ -17,6 +17,41 @@ const OTHER_SOUND_STATUS = '__other__';
 const emptySongRows = (): SongRow[] =>
   Array.from({ length: 5 }, () => ({ title: '', artist: '' }));
 const emptyRankedRows = (): string[] => Array.from({ length: 5 }, () => '');
+
+const inputCls =
+  'w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none';
+const compactInputCls =
+  'w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none';
+const labelCls = 'block text-sm font-medium text-[#B3BDB8] mb-1.5';
+
+function StorySection({
+  step,
+  title,
+  hint,
+  children,
+}: {
+  step?: number;
+  title: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="rounded-xl border border-[#2A3137] bg-[#14171A] p-6 space-y-4">
+      <div className="space-y-1">
+        <div className="flex items-center gap-2.5">
+          {step != null && (
+            <span className="tabular-nums-mono inline-flex h-6 min-w-[2rem] items-center justify-center rounded-md border border-[#1ED760]/40 bg-[#0B0D0E] px-1.5 text-xs font-bold text-[#1ED760]">
+              {String(step).padStart(2, '0')}
+            </span>
+          )}
+          <h2 className="text-lg font-bold text-[#F5F7F5]">{title}</h2>
+        </div>
+        {hint && <p className="text-xs text-[#8B9690]">{hint}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
 
 export function IntakePage() {
   const { token = '' } = useParams();
@@ -41,6 +76,9 @@ export function IntakePage() {
   const [topSongPlayCount, setTopSongPlayCount] = useState('');
   const [topArtists, setTopArtists] = useState<string[]>(emptyRankedRows);
   const [topGenres, setTopGenres] = useState<string[]>(emptyRankedRows);
+  const [genresCount, setGenresCount] = useState('');
+  const [songsCount, setSongsCount] = useState('');
+  const [artistsCount, setArtistsCount] = useState('');
   const [minutesListened, setMinutesListened] = useState('');
   const [topAlbumTitle, setTopAlbumTitle] = useState('');
   const [topAlbumArtist, setTopAlbumArtist] = useState('');
@@ -53,6 +91,8 @@ export function IntakePage() {
   const [yearAsBook, setYearAsBook] = useState('');
   const [listeningPower, setListeningPower] = useState('');
   const [topArtistRankPct, setTopArtistRankPct] = useState('');
+  const [topArtistGlobalFanRank, setTopArtistGlobalFanRank] = useState('');
+  const [showCardFlipHelp, setShowCardFlipHelp] = useState(false);
   const [audioTwinLocation, setAudioTwinLocation] = useState('');
   const [audioTwinGiftSong, setAudioTwinGiftSong] = useState('');
 
@@ -119,6 +159,9 @@ export function IntakePage() {
       top_song_play_count: topSongPlayCount ? Number(topSongPlayCount) : null,
       top_artists: formatRankedList(topArtists),
       top_genres: formatRankedList(topGenres),
+      genres_count: genresCount ? Number(genresCount) : null,
+      songs_count: songsCount ? Number(songsCount) : null,
+      artists_count: artistsCount ? Number(artistsCount) : null,
       minutes_listened: minutesListened ? Number(minutesListened) : null,
       top_album: formatAlbumEntry(topAlbumTitle, topAlbumArtist),
       top_podcast: topPodcast.trim() || null,
@@ -129,6 +172,9 @@ export function IntakePage() {
       year_as_book: yearAsBook.trim() || null,
       listening_power: listeningPower ? Number(listeningPower) : null,
       top_artist_rank_pct: topArtistRankPct ? Number(topArtistRankPct) : null,
+      top_artist_global_fan_rank: topArtistGlobalFanRank
+        ? Number(topArtistGlobalFanRank)
+        : null,
       audio_twin_location: audioTwinLocation.trim() || null,
       audio_twin_gift_song: audioTwinGiftSong.trim() || null,
     };
@@ -139,6 +185,9 @@ export function IntakePage() {
       payload.top_songs.length ||
         payload.top_artists.length ||
         payload.top_genres.length ||
+        payload.genres_count !== null ||
+        payload.songs_count !== null ||
+        payload.artists_count !== null ||
         payload.minutes_listened !== null ||
         payload.top_album ||
         payload.top_podcast ||
@@ -148,6 +197,7 @@ export function IntakePage() {
         payload.listening_place ||
         payload.year_as_book ||
         payload.listening_power !== null ||
+        payload.top_artist_global_fan_rank !== null ||
         payload.audio_twin_location ||
         payload.audio_twin_gift_song
     );
@@ -155,6 +205,9 @@ export function IntakePage() {
 
   function countOtherStats(payload: ReturnType<typeof buildPayload>): number {
     return [
+      payload.genres_count !== null,
+      payload.songs_count !== null,
+      payload.artists_count !== null,
       payload.top_song_play_count !== null,
       payload.intro_track !== null,
       payload.minutes_listened !== null,
@@ -165,6 +218,7 @@ export function IntakePage() {
       payload.year_as_book !== null,
       payload.listening_power !== null,
       payload.top_artist_rank_pct !== null,
+      payload.top_artist_global_fan_rank !== null,
       payload.audio_twin_location !== null,
       payload.audio_twin_gift_song !== null,
     ].filter(Boolean).length;
@@ -296,8 +350,8 @@ export function IntakePage() {
           </div>
           <h1 className="text-3xl font-extrabold">{quizTitle}</h1>
           <p className="text-sm text-[#B3BDB8]">
-            Fill in your nickname plus whichever Spotify Wrapped 2026 stats you want in the quiz. No
-            Spotify login or email required — only your nickname is stored.
+            Sections follow the exact Spotify Wrapped 2026 story order so you can tap through once
+            from start to finish. Skip any card you didn&apos;t get — only your nickname is stored.
           </p>
         </header>
 
@@ -309,11 +363,10 @@ export function IntakePage() {
             </p>
           </div>
         ) : (
-          <form onSubmit={handleRequestConfirm} onKeyDown={handleFormKeyDown} className="space-y-8">
-            <section className="rounded-xl border border-[#2A3137] bg-[#14171A] p-6 space-y-4">
-              <h2 className="text-xl font-bold">Your Name</h2>
+          <form onSubmit={handleRequestConfirm} onKeyDown={handleFormKeyDown} className="space-y-6">
+            <StorySection title="Your Name">
               <div>
-                <label htmlFor="in-nick" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
+                <label htmlFor="in-nick" className={labelCls}>
                   Nickname (required)
                 </label>
                 <input
@@ -326,12 +379,167 @@ export function IntakePage() {
                   className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-3 text-base text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
                 />
               </div>
-            </section>
+            </StorySection>
 
-            <section className="rounded-xl border border-[#2A3137] bg-[#14171A] p-6 space-y-5">
-              <h2 className="text-xl font-bold">Top Tracks, Artists &amp; Listening Time</h2>
-              <div className="grid gap-5 sm:grid-cols-2">
-                <fieldset className="sm:col-span-2 space-y-2.5">
+            <StorySection step={1} title="Intro Song">
+              <div>
+                <label htmlFor="in-intro" className={labelCls}>
+                  First song of 2026 (title and artist)
+                </label>
+                <input
+                  id="in-intro"
+                  value={introTrack}
+                  onChange={(e) => setIntroTrack(e.target.value)}
+                  placeholder="e.g. Midnight City - M83"
+                  className={inputCls}
+                />
+              </div>
+            </StorySection>
+
+            <StorySection step={2} title="Total Minutes">
+              <div>
+                <label htmlFor="in-minutes" className={labelCls}>
+                  Total Minutes Listened
+                </label>
+                <input
+                  id="in-minutes"
+                  type="number"
+                  min={0}
+                  max={527040}
+                  value={minutesListened}
+                  onChange={(e) => setMinutesListened(e.target.value)}
+                  placeholder="e.g. 42500"
+                  className={`tabular-nums-mono ${inputCls}`}
+                />
+              </div>
+            </StorySection>
+
+            <StorySection step={3} title="Listening Age">
+              <div>
+                <label htmlFor="in-age" className={labelCls}>
+                  Listening Age
+                </label>
+                <input
+                  id="in-age"
+                  type="number"
+                  min={5}
+                  max={120}
+                  value={listeningAge}
+                  onChange={(e) => setListeningAge(e.target.value)}
+                  placeholder="e.g. 34"
+                  className={`tabular-nums-mono ${inputCls}`}
+                />
+              </div>
+            </StorySection>
+
+            <StorySection step={4} title="Genres">
+              <div className="space-y-4">
+                <div>
+                  <label htmlFor="in-genres-count" className={labelCls}>
+                    Number of genres listened to
+                  </label>
+                  <input
+                    id="in-genres-count"
+                    type="number"
+                    min={0}
+                    max={10000}
+                    value={genresCount}
+                    onChange={(e) => setGenresCount(e.target.value)}
+                    placeholder="e.g. 142"
+                    className={`tabular-nums-mono ${inputCls}`}
+                  />
+                </div>
+                <fieldset className="space-y-2.5">
+                  <legend className="block text-sm font-medium text-[#B3BDB8]">
+                    Top 5 Genres (#1 first)
+                  </legend>
+                  <div className="space-y-2">
+                    {topGenres.map((genre, idx) => (
+                      <div key={idx} className="grid grid-cols-[2rem_1fr] items-center gap-2">
+                        <span className="tabular-nums-mono text-xs font-bold text-[#1ED760]">
+                          #{idx + 1}
+                        </span>
+                        <input
+                          id={`in-genre-${idx + 1}`}
+                          aria-label={`Top genre #${idx + 1}`}
+                          value={genre}
+                          onChange={(e) =>
+                            setTopGenres((prev) =>
+                              prev.map((item, i) => (i === idx ? e.target.value : item))
+                            )
+                          }
+                          placeholder={
+                            idx === 0 ? '#1 Genre (e.g. Synthpop)' : `#${idx + 1} Genre`
+                          }
+                          className={compactInputCls}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </fieldset>
+              </div>
+            </StorySection>
+
+            <StorySection step={5} title="Sound Status">
+              <div>
+                <label htmlFor="in-status" className={labelCls}>
+                  Sound Status
+                </label>
+                <select
+                  id="in-status"
+                  value={soundStatusOther ? OTHER_SOUND_STATUS : soundStatus}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === OTHER_SOUND_STATUS) {
+                      setSoundStatusOther(true);
+                      setSoundStatus('');
+                    } else {
+                      setSoundStatusOther(false);
+                      setSoundStatus(val);
+                    }
+                  }}
+                  className={inputCls}
+                >
+                  <option value="">Select Sound Status</option>
+                  {soundChoices.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                  <option value={OTHER_SOUND_STATUS}>Other (type custom)</option>
+                </select>
+                {soundStatusOther && (
+                  <input
+                    id="in-status-custom"
+                    aria-label="Custom Sound Status"
+                    maxLength={80}
+                    value={soundStatus}
+                    onChange={(e) => setSoundStatus(e.target.value)}
+                    placeholder="Type your Sound Status (e.g. Åpent forhold)"
+                    className={`mt-2 ${inputCls}`}
+                  />
+                )}
+              </div>
+            </StorySection>
+
+            <StorySection step={6} title="Top Songs">
+              <div className="space-y-4">
+                <div>
+                  <label htmlFor="in-songs-count" className={labelCls}>
+                    Number of songs listened to
+                  </label>
+                  <input
+                    id="in-songs-count"
+                    type="number"
+                    min={0}
+                    max={500000}
+                    value={songsCount}
+                    onChange={(e) => setSongsCount(e.target.value)}
+                    placeholder="e.g. 1840"
+                    className={`tabular-nums-mono ${inputCls}`}
+                  />
+                </div>
+                <fieldset className="space-y-2.5">
                   <legend className="block text-sm font-medium text-[#B3BDB8]">
                     Top 5 Songs (#1 first — song title and artist)
                   </legend>
@@ -355,7 +563,7 @@ export function IntakePage() {
                           placeholder={
                             idx === 0 ? 'Song title (e.g. Midnight City)' : 'Song title'
                           }
-                          className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                          className={compactInputCls}
                         />
                         <input
                           id={`in-song-artist-${idx + 1}`}
@@ -369,14 +577,14 @@ export function IntakePage() {
                             )
                           }
                           placeholder={idx === 0 ? 'Artist (e.g. M83)' : 'Artist'}
-                          className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                          className={compactInputCls}
                         />
                       </div>
                     ))}
                   </div>
                 </fieldset>
                 <div>
-                  <label htmlFor="in-plays" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
+                  <label htmlFor="in-plays" className={labelCls}>
                     #1 Song Play Count
                   </label>
                   <input
@@ -387,22 +595,78 @@ export function IntakePage() {
                     value={topSongPlayCount}
                     onChange={(e) => setTopSongPlayCount(e.target.value)}
                     placeholder="e.g. 184"
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                    className={`tabular-nums-mono ${inputCls}`}
                   />
                 </div>
+              </div>
+            </StorySection>
+
+            <StorySection
+              step={7}
+              title="Top Album"
+              hint="Adding the artist for Top Album helps automatically play a top song from that album during the question."
+            >
+              <fieldset className="space-y-2">
+                <legend className="block text-sm font-medium text-[#B3BDB8]">
+                  Top Album (album title and artist)
+                </legend>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input
+                    id="in-album-title"
+                    aria-label="Top Album title"
+                    maxLength={100}
+                    value={topAlbumTitle}
+                    onChange={(e) => setTopAlbumTitle(e.target.value)}
+                    placeholder="Album title (e.g. Hurry Up, We're Dreaming)"
+                    className={inputCls}
+                  />
+                  <input
+                    id="in-album-artist"
+                    aria-label="Top Album artist"
+                    maxLength={57}
+                    value={topAlbumArtist}
+                    onChange={(e) => setTopAlbumArtist(e.target.value)}
+                    placeholder="Artist (e.g. M83)"
+                    className={inputCls}
+                  />
+                </div>
+              </fieldset>
+            </StorySection>
+
+            <StorySection step={8} title="Listening Place">
+              <div>
+                <label htmlFor="in-place" className={labelCls}>
+                  Listening Place
+                </label>
+                <input
+                  id="in-place"
+                  value={listeningPlace}
+                  onChange={(e) => setListeningPlace(e.target.value)}
+                  placeholder="e.g. Rainy Vinyl Basement"
+                  className={inputCls}
+                />
+              </div>
+            </StorySection>
+
+            <StorySection step={9} title="Top Artists">
+              <div className="space-y-5">
                 <div>
-                  <label htmlFor="in-intro" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Intro Track (first song of 2026 — title and artist)
+                  <label htmlFor="in-artists-count" className={labelCls}>
+                    Number of artists listened to
                   </label>
                   <input
-                    id="in-intro"
-                    value={introTrack}
-                    onChange={(e) => setIntroTrack(e.target.value)}
-                    placeholder="e.g. Midnight City - M83"
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                    id="in-artists-count"
+                    type="number"
+                    min={0}
+                    max={500000}
+                    value={artistsCount}
+                    onChange={(e) => setArtistsCount(e.target.value)}
+                    placeholder="e.g. 640"
+                    className={`tabular-nums-mono ${inputCls}`}
                   />
                 </div>
-                <fieldset className="sm:col-span-2 space-y-2.5">
+
+                <fieldset className="space-y-2.5">
                   <legend className="block text-sm font-medium text-[#B3BDB8]">
                     Top 5 Artists (#1 first)
                   </legend>
@@ -424,228 +688,130 @@ export function IntakePage() {
                           placeholder={
                             idx === 0 ? '#1 Artist (e.g. M83)' : `#${idx + 1} Artist`
                           }
-                          className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                          className={compactInputCls}
                         />
                       </div>
                     ))}
                   </div>
                 </fieldset>
-                <fieldset className="sm:col-span-2 space-y-2.5">
-                  <legend className="block text-sm font-medium text-[#B3BDB8]">
-                    Top 5 Genres
-                  </legend>
-                  <div className="space-y-2">
-                    {topGenres.map((genre, idx) => (
-                      <div key={idx} className="grid grid-cols-[2rem_1fr] items-center gap-2">
-                        <span className="tabular-nums-mono text-xs font-bold text-[#1ED760]">
-                          #{idx + 1}
-                        </span>
-                        <input
-                          id={`in-genre-${idx + 1}`}
-                          aria-label={`Top genre #${idx + 1}`}
-                          value={genre}
-                          onChange={(e) =>
-                            setTopGenres((prev) =>
-                              prev.map((item, i) => (i === idx ? e.target.value : item))
-                            )
-                          }
-                          placeholder={
-                            idx === 0 ? '#1 Genre (e.g. Synthpop)' : `#${idx + 1} Genre`
-                          }
-                          className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </fieldset>
-                <div>
-                  <label htmlFor="in-minutes" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Total Minutes Listened
-                  </label>
-                  <input
-                    id="in-minutes"
-                    type="number"
-                    min={0}
-                    max={527040}
-                    value={minutesListened}
-                    onChange={(e) => setMinutesListened(e.target.value)}
-                    placeholder="e.g. 42500"
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="in-age" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Listening Age
-                  </label>
-                  <input
-                    id="in-age"
-                    type="number"
-                    min={5}
-                    max={120}
-                    value={listeningAge}
-                    onChange={(e) => setListeningAge(e.target.value)}
-                    placeholder="e.g. 34"
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
-                  />
-                </div>
-                <fieldset className="sm:col-span-2 space-y-2">
-                  <legend className="block text-sm font-medium text-[#B3BDB8]">
-                    Top Album (optional — album title and artist)
-                  </legend>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <input
-                      id="in-album-title"
-                      aria-label="Top Album title"
-                      maxLength={100}
-                      value={topAlbumTitle}
-                      onChange={(e) => setTopAlbumTitle(e.target.value)}
-                      placeholder="Album title (e.g. Hurry Up, We're Dreaming)"
-                      className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
-                    />
-                    <input
-                      id="in-album-artist"
-                      aria-label="Top Album artist"
-                      maxLength={57}
-                      value={topAlbumArtist}
-                      onChange={(e) => setTopAlbumArtist(e.target.value)}
-                      placeholder="Artist (e.g. M83)"
-                      className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
-                    />
-                  </div>
-                </fieldset>
-                <div className="sm:col-span-2">
-                  <label htmlFor="in-podcast" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Top Podcast (optional)
-                  </label>
-                  <input
-                    id="in-podcast"
-                    value={topPodcast}
-                    onChange={(e) => setTopPodcast(e.target.value)}
-                    placeholder="Podcast title only"
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
-                  />
-                </div>
-                <p className="sm:col-span-2 -mt-2 text-xs text-[#8B9690]">
-                  Adding the artist for Top Album helps automatically play a top song from that
-                  album during the question. Top Podcast only needs the title (optional fallback).
-                </p>
-              </div>
-            </section>
 
-            <section className="rounded-xl border border-[#2A3137] bg-[#14171A] p-6 space-y-5">
-              <div>
-                <h2 className="text-xl font-bold">Wrapped 2026 Vibe &amp; Trading Cards</h2>
-                <p className="mt-1 text-xs text-[#8B9690]">
-                  Not everyone gets every Wrapped 2026 card — skip any that didn&apos;t appear in
-                  your Wrapped.
-                </p>
-              </div>
-              <div className="grid gap-5 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="in-status" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Sound Status
-                  </label>
-                  <select
-                    id="in-status"
-                    value={soundStatusOther ? OTHER_SOUND_STATUS : soundStatus}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === OTHER_SOUND_STATUS) {
-                        setSoundStatusOther(true);
-                        setSoundStatus('');
-                      } else {
-                        setSoundStatusOther(false);
-                        setSoundStatus(val);
-                      }
-                    }}
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
-                  >
-                    <option value="">Select Sound Status</option>
-                    {soundChoices.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                    <option value={OTHER_SOUND_STATUS}>Other (type custom)</option>
-                  </select>
-                  {soundStatusOther && (
-                    <input
-                      id="in-status-custom"
-                      aria-label="Custom Sound Status"
-                      maxLength={80}
-                      value={soundStatus}
-                      onChange={(e) => setSoundStatus(e.target.value)}
-                      placeholder="Type your Sound Status (e.g. Åpent forhold)"
-                      className="mt-2 w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
-                    />
+                <div className="border-t border-[#2A3137] pt-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-[#F5F7F5]">
+                      #1 Artist Trading Card
+                    </h3>
+                    <button
+                      type="button"
+                      aria-expanded={showCardFlipHelp}
+                      aria-controls="card-flip-helper"
+                      onClick={() => setShowCardFlipHelp((openHelp) => !openHelp)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-1.5 text-xs font-semibold text-[#1ED760] hover:border-[#1ED760]"
+                    >
+                      <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        {showCardFlipHelp
+                          ? 'Hide card flip example'
+                          : 'Where do I find these? Show card flip example'}
+                      </span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          showCardFlipHelp ? 'rotate-180' : ''
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
+
+                  {showCardFlipHelp && (
+                    <div
+                      id="card-flip-helper"
+                      className="flex flex-col items-center gap-4 rounded-xl border border-[#2A3137] bg-[#0B0D0E] p-4 sm:flex-row sm:items-start"
+                    >
+                      <img
+                        src="/power-ranking-card-flip.gif"
+                        alt="Animated Spotify Wrapped 2026 Top Artist Trading Card flipping from front (Top Listener % and Global Fan #) to back (Listening Power out of 1,000)"
+                        loading="lazy"
+                        width={280}
+                        height={548}
+                        className="w-44 shrink-0 rounded-lg border border-[#2A3137]"
+                      />
+                      <div className="space-y-3 text-sm text-[#B3BDB8]">
+                        <p className="font-semibold text-[#F5F7F5]">
+                          Tap your #1 Artist Trading Card in Spotify Wrapped to flip it over:
+                        </p>
+                        <ul className="space-y-2 text-xs leading-relaxed">
+                          <li>
+                            <strong className="text-[#F5F7F5]">Front of card:</strong> Top Listener
+                            % (e.g. <span className="tabular-nums-mono text-[#1ED760]">2%</span>)
+                            and Global Fan # (e.g.{' '}
+                            <span className="tabular-nums-mono text-[#1ED760]">2,628,758</span>).
+                          </li>
+                          <li>
+                            <strong className="text-[#F5F7F5]">Tap card to flip:</strong> Listening
+                            Power out of 1,000 (e.g.{' '}
+                            <span className="tabular-nums-mono text-[#1ED760]">595/1000</span>).
+                          </li>
+                        </ul>
+                      </div>
+                    </div>
                   )}
+
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <div>
+                      <label htmlFor="in-rank" className={labelCls}>
+                        Top Listener %
+                      </label>
+                      <input
+                        id="in-rank"
+                        type="number"
+                        step="any"
+                        min={0.001}
+                        max={100}
+                        value={topArtistRankPct}
+                        onChange={(e) => setTopArtistRankPct(e.target.value)}
+                        placeholder="e.g. 2 or 0.5"
+                        className={`tabular-nums-mono ${inputCls}`}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="in-global-fan-rank" className={labelCls}>
+                        Global Fan #
+                      </label>
+                      <input
+                        id="in-global-fan-rank"
+                        type="number"
+                        min={1}
+                        max={500000000}
+                        value={topArtistGlobalFanRank}
+                        onChange={(e) => setTopArtistGlobalFanRank(e.target.value)}
+                        placeholder="e.g. 2628758"
+                        className={`tabular-nums-mono ${inputCls}`}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="in-power" className={labelCls}>
+                        Listening Power (1–1,000)
+                      </label>
+                      <input
+                        id="in-power"
+                        type="number"
+                        min={1}
+                        max={1000}
+                        value={listeningPower}
+                        onChange={(e) => setListeningPower(e.target.value)}
+                        placeholder="e.g. 595"
+                        className={`tabular-nums-mono ${inputCls}`}
+                      />
+                    </div>
+                  </div>
                 </div>
+              </div>
+            </StorySection>
+
+            <StorySection step={10} title="Audio Twin">
+              <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="in-place" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Listening Place
-                  </label>
-                  <input
-                    id="in-place"
-                    value={listeningPlace}
-                    onChange={(e) => setListeningPlace(e.target.value)}
-                    placeholder="e.g. Rainy Vinyl Basement"
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label htmlFor="in-book" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Your Year as a Book (Title — optional)
-                  </label>
-                  <input
-                    id="in-book"
-                    value={yearAsBook}
-                    onChange={(e) => setYearAsBook(e.target.value)}
-                    placeholder="e.g. Electric Dreams at 2 AM"
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
-                  />
-                  <p className="mt-1 text-xs text-[#8B9690]">
-                    Only appears if you listened to audiobooks on Spotify — leave blank if you
-                    didn&apos;t get this card.
-                  </p>
-                </div>
-                <div>
-                  <label htmlFor="in-power" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Top Artist Trading Card: Listening Power (1–1,000)
-                  </label>
-                  <input
-                    id="in-power"
-                    type="number"
-                    min={1}
-                    max={1000}
-                    value={listeningPower}
-                    onChange={(e) => setListeningPower(e.target.value)}
-                    placeholder="e.g. 890"
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="in-rank" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Top Artist Global Listener % (e.g. 0.5)
-                  </label>
-                  <input
-                    id="in-rank"
-                    type="number"
-                    step="any"
-                    min={0.001}
-                    max={100}
-                    value={topArtistRankPct}
-                    onChange={(e) => setTopArtistRankPct(e.target.value)}
-                    placeholder="e.g. 0.5"
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
-                  />
-                </div>
-                <p className="sm:col-span-2 -mt-2 text-xs text-[#8B9690]">
-                  Found on your #1 Artist&apos;s Top Artist Trading Card in the Top Artists section
-                  of your 2026 Wrapped story (mobile app). Listening Power is the 1–1,000 fandom
-                  score; Global Listener % is your top listener rank/percentile.
-                </p>
-                <div>
-                  <label htmlFor="in-twin-loc" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
+                  <label htmlFor="in-twin-loc" className={labelCls}>
                     Audio Twin (Country / City)
                   </label>
                   <input
@@ -653,11 +819,11 @@ export function IntakePage() {
                     value={audioTwinLocation}
                     onChange={(e) => setAudioTwinLocation(e.target.value)}
                     placeholder="e.g. Reykjavik, Iceland"
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                    className={inputCls}
                   />
                 </div>
                 <div>
-                  <label htmlFor="in-twin-song" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
+                  <label htmlFor="in-twin-song" className={labelCls}>
                     Audio Twin Gift Song (title and artist)
                   </label>
                   <input
@@ -665,11 +831,47 @@ export function IntakePage() {
                     value={audioTwinGiftSong}
                     onChange={(e) => setAudioTwinGiftSong(e.target.value)}
                     placeholder="e.g. Starlight - Muse"
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                    className={inputCls}
                   />
                 </div>
               </div>
-            </section>
+            </StorySection>
+
+            <StorySection
+              title="Bonus / Optional Cards"
+              hint="Not everyone gets these cards in Wrapped — skip either if it didn't appear."
+            >
+              <div className="space-y-4">
+                <div>
+                  <label htmlFor="in-podcast" className={labelCls}>
+                    Top Podcast (optional — title only)
+                  </label>
+                  <input
+                    id="in-podcast"
+                    value={topPodcast}
+                    onChange={(e) => setTopPodcast(e.target.value)}
+                    placeholder="Podcast title only"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="in-book" className={labelCls}>
+                    Your Year as a Book (audiobooks only — optional)
+                  </label>
+                  <input
+                    id="in-book"
+                    value={yearAsBook}
+                    onChange={(e) => setYearAsBook(e.target.value)}
+                    placeholder="e.g. Electric Dreams at 2 AM"
+                    className={inputCls}
+                  />
+                  <p className="mt-1 text-xs text-[#8B9690]">
+                    Only appears if you listened to audiobooks on Spotify — leave blank if you
+                    didn&apos;t get this card.
+                  </p>
+                </div>
+              </div>
+            </StorySection>
 
             {submitError && !confirmOpen && (
               <div
@@ -746,6 +948,36 @@ export function IntakePage() {
                         <dt className="text-[#8B9690] shrink-0">Top Album</dt>
                         <dd className="font-semibold text-[#F5F7F5] truncate">
                           {preview.top_album}
+                        </dd>
+                      </div>
+                    )}
+                    {(preview.genres_count !== null ||
+                      preview.songs_count !== null ||
+                      preview.artists_count !== null) && (
+                      <div className="flex items-center justify-between gap-4 py-2.5">
+                        <dt className="text-[#8B9690] shrink-0">Totals</dt>
+                        <dd className="tabular-nums-mono font-semibold text-[#F5F7F5] truncate">
+                          {[
+                            preview.genres_count !== null
+                              ? `${preview.genres_count.toLocaleString()} genres`
+                              : null,
+                            preview.songs_count !== null
+                              ? `${preview.songs_count.toLocaleString()} songs`
+                              : null,
+                            preview.artists_count !== null
+                              ? `${preview.artists_count.toLocaleString()} artists`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </dd>
+                      </div>
+                    )}
+                    {preview.top_artist_global_fan_rank !== null && (
+                      <div className="flex items-center justify-between gap-4 py-2.5">
+                        <dt className="text-[#8B9690] shrink-0">Global Fan #</dt>
+                        <dd className="tabular-nums-mono font-semibold text-[#F5F7F5]">
+                          #{preview.top_artist_global_fan_rank.toLocaleString()}
                         </dd>
                       </div>
                     )}
