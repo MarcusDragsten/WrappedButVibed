@@ -7,8 +7,11 @@ import type {
   ScoringConfig,
   SpotifyPlaylist,
   Submission,
+  SubmissionAuditReport,
   SubmissionUpdate,
   TrackRef,
+  UnifySubmissionsPayload,
+  UnifySubmissionsResponse,
 } from '../types/models';
 
 class HttpError extends Error {
@@ -156,6 +159,20 @@ export const api = {
   purgeSubmissions: (quizId: string) =>
     request<{ deleted: number }>(`/api/quizzes/${quizId}/submissions`, {
       method: 'DELETE',
+    }),
+  auditSubmissions: (quizId: string, verifySpotify?: boolean) =>
+    request<SubmissionAuditReport>(`/api/quizzes/${quizId}/submissions/audit`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify(
+        verifySpotify === undefined ? {} : { verify_spotify: verifySpotify }
+      ),
+    }),
+  unifySubmissions: (quizId: string, payload: UnifySubmissionsPayload) =>
+    request<UnifySubmissionsResponse>(`/api/quizzes/${quizId}/submissions/unify`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify(payload),
     }),
 
   previewImport: (quizId: string, file: File) => {

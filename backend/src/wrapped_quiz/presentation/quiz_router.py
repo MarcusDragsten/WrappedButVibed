@@ -23,6 +23,7 @@ from wrapped_quiz.presentation.deps import (
     require_host,
 )
 from wrapped_quiz.presentation.schemas import (
+    AuditSubmissionsRequestSchema,
     GenerateQuestionsSchema,
     ImportCommitResponse,
     ImportPreviewResponse,
@@ -32,9 +33,12 @@ from wrapped_quiz.presentation.schemas import (
     QuizResponseSchema,
     QuizUpdateSchema,
     ReorderQuestionsSchema,
+    SubmissionAuditResponseSchema,
     SubmissionCreateSchema,
     SubmissionResponseSchema,
     SubmissionUpdateSchema,
+    UnifySubmissionsRequestSchema,
+    UnifySubmissionsResponseSchema,
 )
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB ceiling for CSV/XLSX imports
@@ -149,6 +153,70 @@ async def purge_submissions(
     try:
         deleted = await service.purge_submissions(quiz_id, host.host_id)
         return {"deleted": deleted}
+    except Exception as exc:
+        raise _handle_domain_error(exc) from exc
+
+
+@router.post(
+    "/api/quizzes/{quiz_id}/submissions/audit",
+    response_model=SubmissionAuditResponseSchema,
+)
+async def audit_submissions(
+    quiz_id: str,
+    body: AuditSubmissionsRequestSchema | None = None,
+    host: HostPrincipal = Depends(require_host),
+    service: QuizService = Depends(get_quiz_service),
+    spotify: SpotifyClient = Depends(get_spotify_client),
+) -> SubmissionAuditResponseSchema:
+    try:
+        has_token = bool(host.spotify_access_token)
+        verify_spotify = (
+            body.verify_spotify if body and body.verify_spotify is not None else has_token
+        )
+        track_searcher: TrackSearcher | None = None
+        if verify_spotify and host.spotify_access_token:
+            access_token = host.spotify_access_token
+
+            async def _search_tracks(query: str) -> list[TrackRef]:
+                return await spotify.search_tracks(access_token, query, limit=5)
+
+            track_searcher = _search_tracks
+
+        report = await service.audit_submissions(
+            quiz_id,
+            host.host_id,
+            track_searcher=track_searcher,
+            verify_spotify=verify_spotify,
+            spotify_connected=has_token,
+        )
+        return SubmissionAuditResponseSchema.from_domain(report)
+    except Exception as exc:
+        raise _handle_domain_error(exc) from exc
+
+
+@router.post(
+    "/api/quizzes/{quiz_id}/submissions/unify",
+    response_model=UnifySubmissionsResponseSchema,
+)
+async def unify_submissions(
+    quiz_id: str,
+    body: UnifySubmissionsRequestSchema,
+    host: HostPrincipal = Depends(require_host),
+    service: QuizService = Depends(get_quiz_service),
+) -> UnifySubmissionsResponseSchema:
+    try:
+        updated_count, refreshed = await service.unify_submission_values(
+            quiz_id,
+            host.host_id,
+            field=body.field,
+            from_values=body.from_values,
+            to_value=body.to_value,
+            submission_ids=body.submission_ids,
+        )
+        return UnifySubmissionsResponseSchema(
+            updated_count=updated_count,
+            submissions=[SubmissionResponseSchema.from_domain(s) for s in refreshed],
+        )
     except Exception as exc:
         raise _handle_domain_error(exc) from exc
 

@@ -13,6 +13,7 @@ import {
   Music,
   Play,
   Plus,
+  SearchCheck,
   Shield,
   Sparkles,
   Trash2,
@@ -22,11 +23,13 @@ import {
 import { api } from '../api/client';
 import { QrCodeBox } from '../components/QrCodeBox';
 import { SpotifyTrackPicker } from '../components/SpotifyTrackPicker';
+import { SubmissionAuditPanel } from '../components/SubmissionAuditPanel';
 import { SubmissionDetailsPanel } from '../components/SubmissionDetailsPanel';
 import {
   CATEGORY_LABELS,
   QUESTION_MIX_OPTIONS,
   type AuthState,
+  type FuzzyCluster,
   type ImportPreview,
   type Question,
   type QuestionKind,
@@ -34,8 +37,10 @@ import {
   type Quiz,
   type RoundCategory,
   type ScoringConfig,
+  type SpotifyCheckItem,
   type SpotifyPlaylist,
   type Submission,
+  type SubmissionAuditReport,
   type TrackRef,
 } from '../types/models';
 
@@ -136,6 +141,13 @@ export function QuizStudioPage() {
   const [expandedSubIds, setExpandedSubIds] = useState<Record<string, boolean>>({});
   const [editingSubId, setEditingSubId] = useState<string | null>(null);
 
+  // Data check & Spotify verify state
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [auditing, setAuditing] = useState(false);
+  const [auditReport, setAuditReport] = useState<SubmissionAuditReport | null>(null);
+  const [auditRunId, setAuditRunId] = useState(0);
+  const [auditBusyKey, setAuditBusyKey] = useState<string | null>(null);
+
   // Question editor + track picker
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Omit<Question, 'id' | 'quiz_id'> | null>(null);
@@ -194,7 +206,111 @@ export function QuizStudioPage() {
     setSubmissions([]);
     setExpandedSubIds({});
     setEditingSubId(null);
+    setAuditReport(null);
+    setAuditOpen(false);
     setNotice(`Purged ${res.deleted} contestant submission(s) from the database.`);
+  }
+
+  async function handleRunAudit() {
+    if (!quiz) return;
+    setAuditOpen(true);
+    setAuditing(true);
+    setError('');
+    try {
+      const report = await api.auditSubmissions(quiz.id);
+      setAuditReport(report);
+      setAuditRunId((n) => n + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Data check failed.');
+    } finally {
+      setAuditing(false);
+    }
+  }
+
+  async function handleUnifyCluster(cluster: FuzzyCluster, toValue: string) {
+    if (!quiz) return;
+    const key = `${cluster.field}:${cluster.variants.map((v) => v.value).join('|')}`;
+    setAuditBusyKey(key);
+    setError('');
+    try {
+      const res = await api.unifySubmissions(quiz.id, {
+        field: cluster.field,
+        from_values: cluster.variants.map((v) => v.value),
+        to_value: toValue,
+      });
+      setSubmissions(res.submissions);
+      setAuditReport((prev) =>
+        prev
+          ? {
+              ...prev,
+              fuzzy_clusters: prev.fuzzy_clusters.filter(
+                (c) =>
+                  `${c.field}:${c.variants.map((v) => v.value).join('|')}` !== key
+              ),
+            }
+          : prev
+      );
+      setNotice(
+        `Unified ${res.updated_count} submission${res.updated_count === 1 ? '' : 's'} to "${toValue}".`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not unify values.');
+    } finally {
+      setAuditBusyKey(null);
+    }
+  }
+
+  async function handleApplySpotifySpelling(item: SpotifyCheckItem) {
+    if (!quiz || !item.suggested_value) return;
+    const key = `${item.submission_id}:${item.field}:${item.item_index ?? 'scalar'}`;
+    setAuditBusyKey(key);
+    setError('');
+    try {
+      const res = await api.unifySubmissions(quiz.id, {
+        field: item.field,
+        from_values: [item.raw_value],
+        to_value: item.suggested_value,
+        submission_ids: [item.submission_id],
+      });
+      setSubmissions(res.submissions);
+      setAuditReport((prev) => {
+        if (!prev) return prev;
+        const nextChecks = prev.spotify_checks.map((c) =>
+          `${c.submission_id}:${c.field}:${c.item_index ?? 'scalar'}` === key
+            ? {
+                ...c,
+                raw_value: item.suggested_value as string,
+                status: 'matched' as const,
+                suggested_value: null,
+              }
+            : c
+        );
+        return {
+          ...prev,
+          spotify_checks: nextChecks,
+          matched_count: nextChecks.filter((c) => c.status === 'matched').length,
+          spelling_diff_count: nextChecks.filter((c) => c.status === 'spelling_diff').length,
+          unmatched_count: nextChecks.filter((c) => c.status === 'unmatched').length,
+        };
+      });
+      setNotice(`Updated ${item.nickname}'s entry to "${item.suggested_value}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not apply Spotify spelling.');
+    } finally {
+      setAuditBusyKey(null);
+    }
+  }
+
+  function handleEditSubmissionFromAudit(submissionId: string) {
+    setError('');
+    setNotice('');
+    setExpandedSubIds((prev) => ({ ...prev, [submissionId]: true }));
+    setEditingSubId(submissionId);
+    requestAnimationFrame(() => {
+      document
+        .getElementById(`sub-row-${submissionId}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
   }
 
   function toggleSubmissionExpanded(subId: string) {
@@ -666,6 +782,19 @@ export function QuizStudioPage() {
                   />
                   <button
                     type="button"
+                    onClick={handleRunAudit}
+                    disabled={auditing || submissions.length === 0}
+                    className="inline-flex items-center gap-2 rounded-lg border border-[#3D474F] bg-[#1D2226] px-4 py-2.5 text-sm font-semibold text-[#F5F7F5] hover:border-[#1ED760] disabled:opacity-40"
+                  >
+                    <SearchCheck className="h-4 w-4 text-[#1ED760]" aria-hidden="true" />
+                    {auditing
+                      ? 'Checking...'
+                      : auth?.host?.spotify_connected
+                        ? 'Check Data & Spotify'
+                        : 'Check Data'}
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleGenerate}
                     disabled={busy || submissions.length < 2}
                     className="inline-flex items-center gap-2 rounded-lg bg-[#1ED760] px-4 py-2.5 text-sm font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-40"
@@ -685,6 +814,21 @@ export function QuizStudioPage() {
                   )}
                 </div>
               </div>
+
+              {auditOpen && (
+                <SubmissionAuditPanel
+                  report={auditReport}
+                  runId={auditRunId}
+                  loading={auditing}
+                  busyKey={auditBusyKey}
+                  spotifyConfigured={Boolean(auth?.spotify_configured)}
+                  onRerun={handleRunAudit}
+                  onClose={() => setAuditOpen(false)}
+                  onUnifyCluster={handleUnifyCluster}
+                  onApplySpotifySpelling={handleApplySpotifySpelling}
+                  onEditSubmission={handleEditSubmissionFromAudit}
+                />
+              )}
 
               {submissions.length === 0 ? (
                 <p className="text-sm text-[#8B9690]">
@@ -712,6 +856,7 @@ export function QuizStudioPage() {
                         return (
                           <Fragment key={s.id}>
                             <tr
+                              id={`sub-row-${s.id}`}
                               onClick={() => toggleSubmissionExpanded(s.id)}
                               className={`cursor-pointer hover:bg-[#1D2226]/60 ${
                                 isExpanded ? 'bg-[#1D2226]/40' : ''

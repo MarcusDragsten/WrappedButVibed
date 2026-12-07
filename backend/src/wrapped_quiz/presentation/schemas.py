@@ -1,10 +1,17 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from wrapped_quiz.domain.data_quality import (
+    FormatHint,
+    FuzzyCluster,
+    FuzzyVariant,
+    SpotifyCheckItem,
+    SubmissionAuditReport,
+)
 from wrapped_quiz.domain.entities import (
     Question,
     QuestionKind,
@@ -329,3 +336,121 @@ class ImportPreviewResponse(BaseModel):
 class ImportCommitResponse(BaseModel):
     imported_count: int
     row_errors: list[dict[str, Any]]
+
+
+class AuditSubmissionsRequestSchema(BaseModel):
+    verify_spotify: bool | None = None
+
+
+class FuzzyVariantSchema(BaseModel):
+    value: str
+    count: int
+    submission_ids: list[str]
+    nicknames: list[str]
+
+    @classmethod
+    def from_domain(cls, v: FuzzyVariant) -> FuzzyVariantSchema:
+        return cls(
+            value=v.value,
+            count=v.count,
+            submission_ids=v.submission_ids,
+            nicknames=v.nicknames,
+        )
+
+
+class FuzzyClusterSchema(BaseModel):
+    field: str
+    suggested_canonical: str
+    variants: list[FuzzyVariantSchema]
+    reason: str
+
+    @classmethod
+    def from_domain(cls, c: FuzzyCluster) -> FuzzyClusterSchema:
+        return cls(
+            field=c.field,
+            suggested_canonical=c.suggested_canonical,
+            variants=[FuzzyVariantSchema.from_domain(v) for v in c.variants],
+            reason=c.reason,
+        )
+
+
+class FormatHintSchema(BaseModel):
+    submission_id: str
+    nickname: str
+    field: str
+    item_index: int | None = None
+    raw_value: str
+    hint: str
+
+    @classmethod
+    def from_domain(cls, h: FormatHint) -> FormatHintSchema:
+        return cls(
+            submission_id=h.submission_id,
+            nickname=h.nickname,
+            field=h.field,
+            item_index=h.item_index,
+            raw_value=h.raw_value,
+            hint=h.hint,
+        )
+
+
+class SpotifyCheckItemSchema(BaseModel):
+    submission_id: str
+    nickname: str
+    field: str
+    item_index: int | None = None
+    raw_value: str
+    status: Literal["matched", "spelling_diff", "unmatched"]
+    matched_track: TrackRefSchema | None = None
+    suggested_value: str | None = None
+
+    @classmethod
+    def from_domain(cls, item: SpotifyCheckItem) -> SpotifyCheckItemSchema:
+        return cls(
+            submission_id=item.submission_id,
+            nickname=item.nickname,
+            field=item.field,
+            item_index=item.item_index,
+            raw_value=item.raw_value,
+            status=item.status,
+            matched_track=(
+                TrackRefSchema.from_domain(item.matched_track) if item.matched_track else None
+            ),
+            suggested_value=item.suggested_value,
+        )
+
+
+class SubmissionAuditResponseSchema(BaseModel):
+    spotify_connected: bool
+    rate_limited: bool
+    fuzzy_clusters: list[FuzzyClusterSchema]
+    format_hints: list[FormatHintSchema]
+    spotify_checks: list[SpotifyCheckItemSchema]
+    matched_count: int
+    spelling_diff_count: int
+    unmatched_count: int
+
+    @classmethod
+    def from_domain(cls, r: SubmissionAuditReport) -> SubmissionAuditResponseSchema:
+        return cls(
+            spotify_connected=r.spotify_connected,
+            rate_limited=r.rate_limited,
+            fuzzy_clusters=[FuzzyClusterSchema.from_domain(c) for c in r.fuzzy_clusters],
+            format_hints=[FormatHintSchema.from_domain(h) for h in r.format_hints],
+            spotify_checks=[SpotifyCheckItemSchema.from_domain(i) for i in r.spotify_checks],
+            matched_count=r.matched_count,
+            spelling_diff_count=r.spelling_diff_count,
+            unmatched_count=r.unmatched_count,
+        )
+
+
+class UnifySubmissionsRequestSchema(BaseModel):
+    field: str = Field(min_length=1, max_length=60)
+    from_values: list[str] = Field(min_length=1)
+    to_value: str = Field(min_length=1, max_length=160)
+    submission_ids: list[str] | None = None
+
+
+class UnifySubmissionsResponseSchema(BaseModel):
+    updated_count: int
+    submissions: list[SubmissionResponseSchema]
