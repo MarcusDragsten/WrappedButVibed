@@ -275,13 +275,16 @@ def test_patch_submission_updates_fields_validates_and_enforces_ownership(tmp_pa
         before = client.get(f"/api/quizzes/{quiz_a['id']}/submissions").json()[0]
         original_submitted_at = before["submitted_at"]
 
-        # Happy-path: update all 17 fields (including clearing top_podcast) and verify preservation
+        # Happy-path: update all 21 fields (including clearing top_podcast) and verify preservation
         full_patch = {
             "nickname": "Astrid",
             "top_songs": ["Midnight City - M83", "Espresso - Sabrina Carpenter"],
             "top_song_play_count": 184,
             "top_artists": ["M83", "The Weeknd"],
             "top_genres": ["Synthpop", "Indie Pop"],
+            "genres_count": 142,
+            "songs_count": 2400,
+            "artists_count": 810,
             "minutes_listened": 42500,
             "top_album": "Hurry Up, We're Dreaming",
             "top_podcast": None,
@@ -292,6 +295,7 @@ def test_patch_submission_updates_fields_validates_and_enforces_ownership(tmp_pa
             "year_as_book": "Electric Dreams at 2 AM",
             "listening_power": 890,
             "top_artist_rank_pct": 0.5,
+            "top_artist_global_fan_rank": 412,
             "audio_twin_location": "Reykjavik, Iceland",
             "audio_twin_gift_song": "Starlight - Muse",
         }
@@ -331,6 +335,9 @@ def test_patch_submission_updates_fields_validates_and_enforces_ownership(tmp_pa
                 "top_songs": [],
                 "top_artists": [],
                 "top_genres": [],
+                "genres_count": None,
+                "songs_count": None,
+                "artists_count": None,
                 "minutes_listened": None,
                 "top_album": None,
                 "top_podcast": None,
@@ -340,6 +347,7 @@ def test_patch_submission_updates_fields_validates_and_enforces_ownership(tmp_pa
                 "listening_place": None,
                 "year_as_book": None,
                 "listening_power": None,
+                "top_artist_global_fan_rank": None,
                 "audio_twin_location": None,
                 "audio_twin_gift_song": None,
             },
@@ -351,6 +359,12 @@ def test_patch_submission_updates_fields_validates_and_enforces_ownership(tmp_pa
             json={"top_artist_rank_pct": 150},
         )
         assert bad_pct.status_code == 422
+
+        bad_fan_rank = client.patch(
+            f"/api/quizzes/{quiz_a['id']}/submissions/{sub_id}",
+            json={"top_artist_global_fan_rank": 0},
+        )
+        assert bad_fan_rank.status_code == 422
 
         # Missing submission / wrong quiz -> 404
         assert (

@@ -46,10 +46,14 @@ _SUBMISSION_STR_FIELDS = (
 )
 _SUBMISSION_NUM_FIELDS = (
     "top_song_play_count",
+    "genres_count",
+    "songs_count",
+    "artists_count",
     "minutes_listened",
     "listening_age",
     "listening_power",
     "top_artist_rank_pct",
+    "top_artist_global_fan_rank",
 )
 
 

@@ -761,6 +761,79 @@ class QuizGenerator:
                 subject_nickname=sub.nickname,
             )
 
+        if sub.genres_count is not None:
+            val = sub.genres_count
+            return Question(
+                id=str(uuid.uuid4()),
+                quiz_id=quiz_id,
+                position=0,
+                category=RoundCategory.MINUTES_AND_AGE,
+                kind=QuestionKind.NUMERIC_GUESS,
+                prompt=f"How many different genres did {sub.nickname} listen to in 2026?",
+                subtitle="Closest guess wins big points",
+                correct_numeric_value=float(val),
+                numeric_unit="genres",
+                numeric_min=0.0,
+                numeric_max=float(max(50, int(val * 1.6))),
+                reveal_detail=f"{sub.nickname} explored {val:,} different genres in 2026.",
+                subject_nickname=sub.nickname,
+            )
+
+        if sub.songs_count is not None:
+            val = sub.songs_count
+            return Question(
+                id=str(uuid.uuid4()),
+                quiz_id=quiz_id,
+                position=0,
+                category=RoundCategory.MINUTES_AND_AGE,
+                kind=QuestionKind.NUMERIC_GUESS,
+                prompt=f"How many different songs did {sub.nickname} listen to in 2026?",
+                subtitle="Closest guess wins big points",
+                correct_numeric_value=float(val),
+                numeric_unit="songs",
+                numeric_min=0.0,
+                numeric_max=float(max(500, int(val * 1.6))),
+                reveal_detail=f"{sub.nickname} played {val:,} different songs in 2026.",
+                subject_nickname=sub.nickname,
+            )
+
+        if sub.artists_count is not None:
+            val = sub.artists_count
+            return Question(
+                id=str(uuid.uuid4()),
+                quiz_id=quiz_id,
+                position=0,
+                category=RoundCategory.MINUTES_AND_AGE,
+                kind=QuestionKind.NUMERIC_GUESS,
+                prompt=f"How many different artists did {sub.nickname} listen to in 2026?",
+                subtitle="Closest guess wins big points",
+                correct_numeric_value=float(val),
+                numeric_unit="artists",
+                numeric_min=0.0,
+                numeric_max=float(max(200, int(val * 1.6))),
+                reveal_detail=f"{sub.nickname} listened to {val:,} different artists in 2026.",
+                subject_nickname=sub.nickname,
+            )
+
+        if sub.top_artist_global_fan_rank is not None:
+            rank = sub.top_artist_global_fan_rank
+            artist = sub.top_artists[0] if sub.top_artists else "their #1 artist"
+            return Question(
+                id=str(uuid.uuid4()),
+                quiz_id=quiz_id,
+                position=0,
+                category=RoundCategory.MINUTES_AND_AGE,
+                kind=QuestionKind.NUMERIC_GUESS,
+                prompt=f"What was {sub.nickname}'s Global Fan # for their #1 artist?",
+                subtitle="Top Artist Trading Card",
+                correct_numeric_value=float(rank),
+                numeric_unit="rank",
+                numeric_min=1.0,
+                numeric_max=float(max(1000, int(rank * 1.6))),
+                reveal_detail=f"{sub.nickname} was Global Fan #{rank:,} for {artist}.",
+                subject_nickname=sub.nickname,
+            )
+
         # Last-resort reverse multiple-choice when a member's stats all collided with others
         if sub.top_songs:
             song = sub.top_songs[0]
@@ -1036,6 +1109,8 @@ class QuizGenerator:
                     card_bits.append(f"Listening Power {sub.listening_power}/1000")
                 if sub.top_artist_rank_pct is not None:
                     card_bits.append(f"Top {sub.top_artist_rank_pct:g}% globally")
+                if sub.top_artist_global_fan_rank is not None:
+                    card_bits.append(f"Global Fan #{sub.top_artist_global_fan_rank:,}")
                 qid = str(uuid.uuid4())
                 song_targets[qid] = SongTarget(query=artist, kind="artist")
                 priority_tiers[qid] = 0
@@ -1179,6 +1254,38 @@ class QuizGenerator:
                         subject_nickname=sub.nickname,
                     )
                 )
+
+        count_specs = (
+            ("genres_count", "genres", 50, "explored"),
+            ("songs_count", "songs", 500, "played"),
+            ("artists_count", "artists", 200, "listened to"),
+        )
+        for attr, unit, min_hi, verb in count_specs:
+            subs_with_val = [s for s in submissions if getattr(s, attr) is not None]
+            if not subs_with_val:
+                continue
+            all_vals = [int(getattr(s, attr)) for s in subs_with_val]
+            lo = max(0, int(min(all_vals) * 0.5))
+            hi = max(min_hi, int(max(all_vals) * 1.4))
+            for sub in subs_with_val:
+                val = int(getattr(sub, attr))
+                questions.append(
+                    Question(
+                        id=str(uuid.uuid4()),
+                        quiz_id=quiz_id,
+                        position=0,
+                        category=RoundCategory.MINUTES_AND_AGE,
+                        kind=QuestionKind.NUMERIC_GUESS,
+                        prompt=f"How many different {unit} did {sub.nickname} listen to in 2026?",
+                        subtitle="Closest guess wins big points",
+                        correct_numeric_value=float(val),
+                        numeric_unit=unit,
+                        numeric_min=float(lo),
+                        numeric_max=float(hi),
+                        reveal_detail=f"{sub.nickname} {verb} {val:,} different {unit} in 2026.",
+                        subject_nickname=sub.nickname,
+                    )
+                )
         return questions
 
     def _build_vibe_rounds(
@@ -1197,6 +1304,11 @@ class QuizGenerator:
         book_counts = Counter(_norm(s.year_as_book) for s in submissions if s.year_as_book)
         twin_counts = Counter(
             _norm(s.audio_twin_location) for s in submissions if s.audio_twin_location
+        )
+        fan_rank_counts = Counter(
+            s.top_artist_global_fan_rank
+            for s in submissions
+            if s.top_artist_global_fan_rank is not None
         )
 
         for sub in submissions:
@@ -1280,6 +1392,31 @@ class QuizGenerator:
                             f"{sub.nickname}'s Audio Twin: {sub.audio_twin_location}{gift}"
                         ),
                         track=matched,
+                        subject_nickname=sub.nickname,
+                    )
+                )
+
+            if (
+                sub.top_artist_global_fan_rank is not None
+                and fan_rank_counts[sub.top_artist_global_fan_rank] == 1
+            ):
+                rank = sub.top_artist_global_fan_rank
+                artist = sub.top_artists[0] if sub.top_artists else "their #1 artist"
+                opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
+                questions.append(
+                    Question(
+                        id=str(uuid.uuid4()),
+                        quiz_id=quiz_id,
+                        position=0,
+                        category=RoundCategory.VIBE_CARDS,
+                        kind=QuestionKind.MULTIPLE_CHOICE,
+                        prompt=(
+                            f"Who ranked Global Fan #{rank:,} in the world for their #1 artist?"
+                        ),
+                        subtitle="Top Artist Trading Card",
+                        options=opts,
+                        correct_option_index=correct_idx,
+                        reveal_detail=f"{sub.nickname} was Global Fan #{rank:,} for {artist}.",
                         subject_nickname=sub.nickname,
                     )
                 )
@@ -1452,5 +1589,134 @@ class QuizGenerator:
                     ),
                 )
             )
+
+        # 6. Most & fewest different genres explored
+        genre_count_subs = [s for s in submissions if s.genres_count is not None]
+        if len(genre_count_subs) >= 2:
+            max_genres = max(s.genres_count or 0 for s in genre_count_subs)
+            most_genres = [s for s in genre_count_subs if s.genres_count == max_genres]
+            if len(most_genres) == 1:
+                opts, correct_idx = _pick_options(most_genres[0].nickname, nicknames, rng)
+                questions.append(
+                    Question(
+                        id=str(uuid.uuid4()),
+                        quiz_id=quiz_id,
+                        position=0,
+                        category=RoundCategory.SUPERLATIVES_GENRES,
+                        kind=QuestionKind.MULTIPLE_CHOICE,
+                        prompt="Who explored the MOST genres in 2026?",
+                        subtitle="Group Superlative",
+                        options=opts,
+                        correct_option_index=correct_idx,
+                        reveal_detail=(
+                            f"{most_genres[0].nickname} explored {max_genres:,} different genres!"
+                        ),
+                        subject_nickname=most_genres[0].nickname,
+                    )
+                )
+
+            if len(genre_count_subs) >= 3:
+                min_genres = min(s.genres_count or 0 for s in genre_count_subs)
+                fewest_genres = [s for s in genre_count_subs if s.genres_count == min_genres]
+                if len(fewest_genres) == 1 and min_genres != max_genres:
+                    opts, correct_idx = _pick_options(fewest_genres[0].nickname, nicknames, rng)
+                    questions.append(
+                        Question(
+                            id=str(uuid.uuid4()),
+                            quiz_id=quiz_id,
+                            position=0,
+                            category=RoundCategory.SUPERLATIVES_GENRES,
+                            kind=QuestionKind.MULTIPLE_CHOICE,
+                            prompt="Who stayed the most loyal with the FEWEST genres in 2026?",
+                            subtitle="Group Superlative",
+                            options=opts,
+                            correct_option_index=correct_idx,
+                            reveal_detail=(
+                                f"{fewest_genres[0].nickname} kept it loyal with just "
+                                f"{min_genres:,} genres!"
+                            ),
+                            subject_nickname=fewest_genres[0].nickname,
+                        )
+                    )
+
+        # 7. Most different songs listened to
+        song_count_subs = [s for s in submissions if s.songs_count is not None]
+        if len(song_count_subs) >= 2:
+            max_songs = max(s.songs_count or 0 for s in song_count_subs)
+            most_songs = [s for s in song_count_subs if s.songs_count == max_songs]
+            if len(most_songs) == 1:
+                opts, correct_idx = _pick_options(most_songs[0].nickname, nicknames, rng)
+                questions.append(
+                    Question(
+                        id=str(uuid.uuid4()),
+                        quiz_id=quiz_id,
+                        position=0,
+                        category=RoundCategory.SUPERLATIVES_GENRES,
+                        kind=QuestionKind.MULTIPLE_CHOICE,
+                        prompt="Who listened to the MOST different songs in 2026?",
+                        subtitle="Group Superlative",
+                        options=opts,
+                        correct_option_index=correct_idx,
+                        reveal_detail=(
+                            f"{most_songs[0].nickname} played {max_songs:,} different songs!"
+                        ),
+                        subject_nickname=most_songs[0].nickname,
+                    )
+                )
+
+        # 8. Most different artists listened to
+        artist_count_subs = [s for s in submissions if s.artists_count is not None]
+        if len(artist_count_subs) >= 2:
+            max_artists = max(s.artists_count or 0 for s in artist_count_subs)
+            most_artists = [s for s in artist_count_subs if s.artists_count == max_artists]
+            if len(most_artists) == 1:
+                opts, correct_idx = _pick_options(most_artists[0].nickname, nicknames, rng)
+                questions.append(
+                    Question(
+                        id=str(uuid.uuid4()),
+                        quiz_id=quiz_id,
+                        position=0,
+                        category=RoundCategory.SUPERLATIVES_GENRES,
+                        kind=QuestionKind.MULTIPLE_CHOICE,
+                        prompt="Who listened to the MOST different artists in 2026?",
+                        subtitle="Group Superlative",
+                        options=opts,
+                        correct_option_index=correct_idx,
+                        reveal_detail=(
+                            f"{most_artists[0].nickname} listened to "
+                            f"{max_artists:,} different artists!"
+                        ),
+                        subject_nickname=most_artists[0].nickname,
+                    )
+                )
+
+        # 9. Highest Global Fan Rank (lowest rank number wins — closest to #1 in the world)
+        fan_rank_subs = [s for s in submissions if s.top_artist_global_fan_rank is not None]
+        if len(fan_rank_subs) >= 2:
+            best_rank = min(s.top_artist_global_fan_rank or 0 for s in fan_rank_subs)
+            champs = [s for s in fan_rank_subs if s.top_artist_global_fan_rank == best_rank]
+            if len(champs) == 1:
+                artist = champs[0].top_artists[0] if champs[0].top_artists else "their #1 artist"
+                opts, correct_idx = _pick_options(champs[0].nickname, nicknames, rng)
+                questions.append(
+                    Question(
+                        id=str(uuid.uuid4()),
+                        quiz_id=quiz_id,
+                        position=0,
+                        category=RoundCategory.SUPERLATIVES_GENRES,
+                        kind=QuestionKind.MULTIPLE_CHOICE,
+                        prompt=(
+                            "Who landed the highest Global Fan Rank "
+                            "(closest to #1 in the world) for their #1 artist?"
+                        ),
+                        subtitle="Trading Card Superlative",
+                        options=opts,
+                        correct_option_index=correct_idx,
+                        reveal_detail=(
+                            f"{champs[0].nickname} ranked Global Fan #{best_rank:,} for {artist}!"
+                        ),
+                        subject_nickname=champs[0].nickname,
+                    )
+                )
 
         return questions

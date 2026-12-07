@@ -658,3 +658,133 @@ def test_three_tier_priority_top1_ahead_of_intro_album_and_top5() -> None:
     assert sum(1 for q in qs_all if "#1 Album" in q.prompt) == 4
     assert sum(1 for q in qs_all if "Top 5 Artists" in q.prompt) == 4
 
+
+def test_new_count_and_global_fan_rank_validation() -> None:
+    # Each of the 4 new fields alone satisfies the "at least one stat" check
+    for kwargs in (
+        {"genres_count": 42},
+        {"songs_count": 1200},
+        {"artists_count": 350},
+        {"top_artist_global_fan_rank": 412},
+    ):
+        WrappedSubmission(id="s1", quiz_id="q1", nickname="Astrid", **kwargs).validate()
+
+    for bad_kwargs, match in (
+        ({"genres_count": -1}, "genres_count"),
+        ({"genres_count": 10001}, "genres_count"),
+        ({"songs_count": 500001}, "songs_count"),
+        ({"artists_count": -5}, "artists_count"),
+        ({"top_artist_global_fan_rank": 0}, "top_artist_global_fan_rank"),
+        ({"top_artist_global_fan_rank": 500000001}, "top_artist_global_fan_rank"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            WrappedSubmission(id="s1", quiz_id="q1", nickname="Astrid", **bad_kwargs).validate()
+
+
+def test_quiz_generator_incorporates_counts_and_global_fan_rank() -> None:
+    subs = [
+        WrappedSubmission(
+            id="s1",
+            quiz_id="q1",
+            nickname="Astrid",
+            top_artists=["M83"],
+            genres_count=142,
+            songs_count=2400,
+            artists_count=810,
+            listening_power=890,
+            top_artist_rank_pct=0.5,
+            top_artist_global_fan_rank=412,
+        ),
+        WrappedSubmission(
+            id="s2",
+            quiz_id="q1",
+            nickname="Henrik",
+            top_artists=["Queen"],
+            genres_count=18,
+            songs_count=900,
+            artists_count=210,
+            listening_power=595,
+            top_artist_rank_pct=2.0,
+            top_artist_global_fan_rank=2628758,
+        ),
+        WrappedSubmission(
+            id="s3",
+            quiz_id="q1",
+            nickname="Nora",
+            top_artists=["Sabrina Carpenter"],
+            genres_count=64,
+            songs_count=1500,
+            artists_count=430,
+            top_artist_global_fan_rank=15400,
+        ),
+    ]
+
+    qs, targets = QuizGenerator().generate_with_song_targets(
+        "q1", subs, max_questions=60, seed=11, question_mix=QuestionMix.BALANCED
+    )
+
+    # #1 Artist reveal_detail includes Global Fan #
+    m83_q = next(q for q in qs if 'Who had "M83" as their #1 Artist' in q.prompt)
+    assert "Global Fan #412" in (m83_q.reveal_detail or "")
+    assert "Listening Power 890/1000" in (m83_q.reveal_detail or "")
+
+    # Superlatives for genres_count (most & fewest), songs_count, artists_count, and Global Fan Rank
+    most_genres = next(q for q in qs if q.prompt == "Who explored the MOST genres in 2026?")
+    assert most_genres.options[most_genres.correct_option_index or 0] == "Astrid"
+    assert "142" in (most_genres.reveal_detail or "")
+
+    fewest_genres = next(
+        q for q in qs if q.prompt == "Who stayed the most loyal with the FEWEST genres in 2026?"
+    )
+    assert fewest_genres.options[fewest_genres.correct_option_index or 0] == "Henrik"
+    assert "18" in (fewest_genres.reveal_detail or "")
+
+    most_songs = next(
+        q for q in qs if q.prompt == "Who listened to the MOST different songs in 2026?"
+    )
+    assert most_songs.options[most_songs.correct_option_index or 0] == "Astrid"
+
+    most_artists = next(
+        q for q in qs if q.prompt == "Who listened to the MOST different artists in 2026?"
+    )
+    assert most_artists.options[most_artists.correct_option_index or 0] == "Astrid"
+
+    best_fan_rank = next(
+        q for q in qs if "highest Global Fan Rank" in q.prompt
+    )
+    assert best_fan_rank.options[best_fan_rank.correct_option_index or 0] == "Astrid"
+    assert "#412" in (best_fan_rank.reveal_detail or "")
+    assert best_fan_rank.track is None
+    assert best_fan_rank.id not in targets
+
+    # Individual Global Fan # MC question (does not leak artist in prompt or attach audio)
+    fan_mc = next(
+        q for q in qs if q.prompt == "Who ranked Global Fan #412 in the world for their #1 artist?"
+    )
+    assert fan_mc.options[fan_mc.correct_option_index or 0] == "Astrid"
+    assert "M83" not in fan_mc.prompt
+    assert fan_mc.track is None
+    assert fan_mc.id not in targets
+
+    # Numeric guess questions for all 3 counts
+    numeric_units = {
+        q.numeric_unit for q in qs if q.kind == QuestionKind.NUMERIC_GUESS
+    }
+    assert {"genres", "songs", "artists"}.issubset(numeric_units)
+
+
+def test_fallback_covers_members_with_only_new_count_or_fan_rank_fields() -> None:
+    subs = [
+        WrappedSubmission(id="s1", quiz_id="q1", nickname="A", genres_count=55),
+        WrappedSubmission(id="s2", quiz_id="q1", nickname="B", songs_count=1200),
+        WrappedSubmission(id="s3", quiz_id="q1", nickname="C", artists_count=300),
+        # Tie on top_artist_global_fan_rank forces fallback for D and E
+        WrappedSubmission(id="s4", quiz_id="q1", nickname="D", top_artist_global_fan_rank=500),
+        WrappedSubmission(id="s5", quiz_id="q1", nickname="E", top_artist_global_fan_rank=500),
+    ]
+    qs = QuizGenerator().generate("q1", subs, max_questions=5, seed=3)
+    assert {q.subject_nickname for q in qs} == {"A", "B", "C", "D", "E"}
+    for q in qs:
+        q.validate()
+
+
