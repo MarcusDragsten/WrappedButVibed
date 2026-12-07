@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { formatTitleArtist, formatTopSongs } from '../src/utils/listFormatting.ts';
 
 const intakeSrc = readFileSync(new URL('../src/pages/IntakePage.tsx', import.meta.url), 'utf8');
 
@@ -64,4 +65,45 @@ test('IntakePage includes accessible card-flip GIF helper and valid GIF asset ex
   const header = gifBuf.subarray(0, 6).toString('ascii');
   assert.ok(header === 'GIF89a' || header === 'GIF87a', `Expected GIF header, got ${header}`);
   assert.ok(gifBuf.length > 50_000 && gifBuf.length < 1_600_000, `Unexpected GIF size: ${gifBuf.length}`);
+});
+
+test('formatTitleArtist formats split song inputs consistently', () => {
+  assert.equal(formatTitleArtist('Midnight City', 'M83'), 'Midnight City - M83');
+  assert.equal(formatTitleArtist('  Starlight  ', ''), 'Starlight');
+  assert.equal(formatTitleArtist('', '  Muse '), 'Muse');
+  assert.equal(formatTitleArtist('   ', '   '), null);
+  assert.deepEqual(
+    formatTopSongs([
+      { title: 'Midnight City', artist: 'M83' },
+      { title: 'Starlight', artist: '' },
+      { title: '   ', artist: '   ' },
+    ]),
+    ['Midnight City - M83', 'Starlight'],
+  );
+});
+
+test('IntakePage splits Intro Song and Audio Twin Gift Song into title and artist fields', () => {
+  for (const id of [
+    'id="in-intro-title"',
+    'id="in-intro-artist"',
+    'id="in-twin-song-title"',
+    'id="in-twin-song-artist"',
+  ]) {
+    assert.ok(intakeSrc.includes(id), `Missing split input ${id}`);
+  }
+
+  assert.ok(!intakeSrc.includes('id="in-intro"'), 'Legacy single intro input should be removed');
+  assert.ok(!intakeSrc.includes('id="in-twin-song"'), 'Legacy single gift song input should be removed');
+
+  assert.match(intakeSrc, /intro_track:\s*formatTitleArtist\(introTrackTitle,\s*introTrackArtist\)/);
+  assert.match(
+    intakeSrc,
+    /audio_twin_gift_song:\s*formatTitleArtist\(audioTwinGiftSongTitle,\s*audioTwinGiftSongArtist\)/,
+  );
+  assert.match(intakeSrc, /aria-label="Intro Song title"/);
+  assert.match(intakeSrc, /aria-label="Intro Song artist"/);
+  assert.match(intakeSrc, /aria-label="Audio Twin Gift Song title"/);
+  assert.match(intakeSrc, /aria-label="Audio Twin Gift Song artist"/);
+  assert.match(intakeSrc, /preview\.intro_track/);
+  assert.match(intakeSrc, /preview\.audio_twin_gift_song/);
 });

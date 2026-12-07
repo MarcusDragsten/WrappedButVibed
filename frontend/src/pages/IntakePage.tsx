@@ -5,6 +5,7 @@ import { api } from '../api/client';
 import {
   formatAlbumEntry,
   formatRankedList,
+  formatTitleArtist,
   formatTopSongs,
   type SongRow,
 } from '../utils/listFormatting';
@@ -83,7 +84,8 @@ export function IntakePage() {
   const [topAlbumTitle, setTopAlbumTitle] = useState('');
   const [topAlbumArtist, setTopAlbumArtist] = useState('');
   const [topPodcast, setTopPodcast] = useState('');
-  const [introTrack, setIntroTrack] = useState('');
+  const [introTrackTitle, setIntroTrackTitle] = useState('');
+  const [introTrackArtist, setIntroTrackArtist] = useState('');
   const [listeningAge, setListeningAge] = useState('');
   const [soundStatus, setSoundStatus] = useState('');
   const [soundStatusOther, setSoundStatusOther] = useState(false);
@@ -94,7 +96,8 @@ export function IntakePage() {
   const [topArtistGlobalFanRank, setTopArtistGlobalFanRank] = useState('');
   const [showCardFlipHelp, setShowCardFlipHelp] = useState(false);
   const [audioTwinLocation, setAudioTwinLocation] = useState('');
-  const [audioTwinGiftSong, setAudioTwinGiftSong] = useState('');
+  const [audioTwinGiftSongTitle, setAudioTwinGiftSongTitle] = useState('');
+  const [audioTwinGiftSongArtist, setAudioTwinGiftSongArtist] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -165,7 +168,7 @@ export function IntakePage() {
       minutes_listened: minutesListened ? Number(minutesListened) : null,
       top_album: formatAlbumEntry(topAlbumTitle, topAlbumArtist),
       top_podcast: topPodcast.trim() || null,
-      intro_track: introTrack.trim() || null,
+      intro_track: formatTitleArtist(introTrackTitle, introTrackArtist),
       listening_age: listeningAge ? Number(listeningAge) : null,
       sound_status: soundStatus.trim() || null,
       listening_place: listeningPlace.trim() || null,
@@ -176,7 +179,7 @@ export function IntakePage() {
         ? Number(topArtistGlobalFanRank)
         : null,
       audio_twin_location: audioTwinLocation.trim() || null,
-      audio_twin_gift_song: audioTwinGiftSong.trim() || null,
+      audio_twin_gift_song: formatTitleArtist(audioTwinGiftSongTitle, audioTwinGiftSongArtist),
     };
   }
 
@@ -209,7 +212,6 @@ export function IntakePage() {
       payload.songs_count !== null,
       payload.artists_count !== null,
       payload.top_song_play_count !== null,
-      payload.intro_track !== null,
       payload.minutes_listened !== null,
       payload.listening_age !== null,
       payload.top_podcast !== null,
@@ -220,7 +222,6 @@ export function IntakePage() {
       payload.top_artist_rank_pct !== null,
       payload.top_artist_global_fan_rank !== null,
       payload.audio_twin_location !== null,
-      payload.audio_twin_gift_song !== null,
     ].filter(Boolean).length;
   }
 
@@ -382,18 +383,31 @@ export function IntakePage() {
             </StorySection>
 
             <StorySection step={1} title="Intro Song">
-              <div>
-                <label htmlFor="in-intro" className={labelCls}>
-                  First song of 2026 (title and artist)
-                </label>
-                <input
-                  id="in-intro"
-                  value={introTrack}
-                  onChange={(e) => setIntroTrack(e.target.value)}
-                  placeholder="e.g. Midnight City - M83"
-                  className={inputCls}
-                />
-              </div>
+              <fieldset className="space-y-2">
+                <legend className="block text-sm font-medium text-[#B3BDB8]">
+                  First song of 2026 (song title and artist)
+                </legend>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input
+                    id="in-intro-title"
+                    aria-label="Intro Song title"
+                    maxLength={100}
+                    value={introTrackTitle}
+                    onChange={(e) => setIntroTrackTitle(e.target.value)}
+                    placeholder="Song title (e.g. Midnight City)"
+                    className={inputCls}
+                  />
+                  <input
+                    id="in-intro-artist"
+                    aria-label="Intro Song artist"
+                    maxLength={57}
+                    value={introTrackArtist}
+                    onChange={(e) => setIntroTrackArtist(e.target.value)}
+                    placeholder="Artist (e.g. M83)"
+                    className={inputCls}
+                  />
+                </div>
+              </fieldset>
             </StorySection>
 
             <StorySection step={2} title="Total Minutes">
@@ -809,7 +823,7 @@ export function IntakePage() {
             </StorySection>
 
             <StorySection step={10} title="Audio Twin">
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-4">
                 <div>
                   <label htmlFor="in-twin-loc" className={labelCls}>
                     Audio Twin (Country / City)
@@ -822,18 +836,31 @@ export function IntakePage() {
                     className={inputCls}
                   />
                 </div>
-                <div>
-                  <label htmlFor="in-twin-song" className={labelCls}>
-                    Audio Twin Gift Song (title and artist)
-                  </label>
-                  <input
-                    id="in-twin-song"
-                    value={audioTwinGiftSong}
-                    onChange={(e) => setAudioTwinGiftSong(e.target.value)}
-                    placeholder="e.g. Starlight - Muse"
-                    className={inputCls}
-                  />
-                </div>
+                <fieldset className="space-y-2">
+                  <legend className="block text-sm font-medium text-[#B3BDB8]">
+                    Audio Twin Gift Song (song title and artist)
+                  </legend>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <input
+                      id="in-twin-song-title"
+                      aria-label="Audio Twin Gift Song title"
+                      maxLength={100}
+                      value={audioTwinGiftSongTitle}
+                      onChange={(e) => setAudioTwinGiftSongTitle(e.target.value)}
+                      placeholder="Song title (e.g. Starlight)"
+                      className={inputCls}
+                    />
+                    <input
+                      id="in-twin-song-artist"
+                      aria-label="Audio Twin Gift Song artist"
+                      maxLength={57}
+                      value={audioTwinGiftSongArtist}
+                      onChange={(e) => setAudioTwinGiftSongArtist(e.target.value)}
+                      placeholder="Artist (e.g. Muse)"
+                      className={inputCls}
+                    />
+                  </div>
+                </fieldset>
               </div>
             </StorySection>
 
@@ -943,11 +970,27 @@ export function IntakePage() {
                         {preview.top_genres.length} / 5
                       </dd>
                     </div>
+                    {preview.intro_track && (
+                      <div className="flex items-center justify-between gap-4 py-2.5">
+                        <dt className="text-[#8B9690] shrink-0">Intro Song</dt>
+                        <dd className="font-semibold text-[#F5F7F5] truncate">
+                          {preview.intro_track}
+                        </dd>
+                      </div>
+                    )}
                     {preview.top_album && (
                       <div className="flex items-center justify-between gap-4 py-2.5">
                         <dt className="text-[#8B9690] shrink-0">Top Album</dt>
                         <dd className="font-semibold text-[#F5F7F5] truncate">
                           {preview.top_album}
+                        </dd>
+                      </div>
+                    )}
+                    {preview.audio_twin_gift_song && (
+                      <div className="flex items-center justify-between gap-4 py-2.5">
+                        <dt className="text-[#8B9690] shrink-0">Gift Song</dt>
+                        <dd className="font-semibold text-[#F5F7F5] truncate">
+                          {preview.audio_twin_gift_song}
                         </dd>
                       </div>
                     )}
