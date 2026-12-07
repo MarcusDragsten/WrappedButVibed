@@ -435,3 +435,16 @@ def test_leaderboard_rank_deltas_and_ties() -> None:
     assert [e.rank for e in board] == [1, 1, 3]
     assert board[0].rank_delta == 1  # Astrid moved up from 2 to 1
     assert board[1].rank_delta == 0
+
+
+def test_listening_age_questions_omit_2_0_label() -> None:
+    subs = _sample_submissions()
+    qs = QuizGenerator().generate(
+        "q1", subs, max_questions=30, seed=42, question_mix=QuestionMix.BALANCED
+    )
+    age_qs = [q for q in qs if "Listening Age" in q.prompt or "Listening Age" in (q.subtitle or "")]
+    assert age_qs, "Expected Listening Age questions to be generated"
+    for q in qs:
+        for text in (q.prompt, q.subtitle or "", q.reveal_detail or ""):
+            assert "2.0" not in text
+

@@ -47,7 +47,7 @@ const IMPORT_FIELDS: { key: string; label: string }[] = [
   { key: 'top_genres', label: 'Top 5 Genres' },
   { key: 'minutes_listened', label: 'Minutes Listened' },
   { key: 'intro_track', label: 'Intro Track (Title - Artist)' },
-  { key: 'listening_age', label: 'Listening Age 2.0' },
+  { key: 'listening_age', label: 'Listening Age' },
   { key: 'sound_status', label: 'Sound Status' },
   { key: 'listening_place', label: 'Listening Place' },
   { key: 'year_as_book', label: 'Your Year as a Book (audiobooks only)' },
@@ -686,7 +686,7 @@ export function QuizStudioPage() {
                         <th className="py-2 pr-4">#1 Song</th>
                         <th className="py-2 pr-4">#1 Artist</th>
                         <th className="py-2 pr-4">Minutes</th>
-                        <th className="py-2 pr-4">Age 2.0</th>
+                        <th className="py-2 pr-4">Age</th>
                         <th className="py-2 pr-4">Sound Status</th>
                         <th className="py-2">Action</th>
                       </tr>

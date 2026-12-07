@@ -6,6 +6,7 @@ import {
   type Submission,
   type SubmissionUpdate,
 } from '../types/models';
+import { splitNewlines } from '../utils/listFormatting';
 
 interface Props {
   quizId: string;
@@ -42,8 +43,8 @@ function toDraft(s: Submission): SubmissionDraft {
     top_songs: s.top_songs.join('\n'),
     top_song_play_count: s.top_song_play_count != null ? String(s.top_song_play_count) : '',
     intro_track: s.intro_track ?? '',
-    top_artists: s.top_artists.join(', '),
-    top_genres: s.top_genres.join(', '),
+    top_artists: s.top_artists.join('\n'),
+    top_genres: s.top_genres.join('\n'),
     minutes_listened: s.minutes_listened != null ? String(s.minutes_listened) : '',
     listening_age: s.listening_age != null ? String(s.listening_age) : '',
     top_album: s.top_album ?? '',
@@ -56,22 +57,6 @@ function toDraft(s: Submission): SubmissionDraft {
     audio_twin_location: s.audio_twin_location ?? '',
     audio_twin_gift_song: s.audio_twin_gift_song ?? '',
   };
-}
-
-function splitLines(raw: string): string[] {
-  return raw
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .slice(0, 5);
-}
-
-function splitCommaOrLines(raw: string): string[] {
-  return raw
-    .split(/[\n,;]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .slice(0, 5);
 }
 
 function parseOptionalNumber(raw: string): number | null {
@@ -143,11 +128,11 @@ export function SubmissionDetailsPanel({
 
     const payload: SubmissionUpdate = {
       nickname: draft.nickname.trim(),
-      top_songs: splitLines(draft.top_songs),
+      top_songs: splitNewlines(draft.top_songs),
       top_song_play_count: parseOptionalNumber(draft.top_song_play_count),
       intro_track: draft.intro_track.trim() || null,
-      top_artists: splitCommaOrLines(draft.top_artists),
-      top_genres: splitCommaOrLines(draft.top_genres),
+      top_artists: splitNewlines(draft.top_artists),
+      top_genres: splitNewlines(draft.top_genres),
       minutes_listened: parseOptionalNumber(draft.minutes_listened),
       listening_age: parseOptionalNumber(draft.listening_age),
       top_album: draft.top_album.trim() || null,
@@ -242,28 +227,30 @@ export function SubmissionDetailsPanel({
             />
           </div>
 
-          <div className="sm:col-span-2">
+          <div>
             <label htmlFor={`${idPrefix}-artists`} className={labelCls}>
-              Top 5 Artists (comma separated, #1 first)
+              Top 5 Artists (one per line, #1 first)
             </label>
-            <input
+            <textarea
               id={`${idPrefix}-artists`}
+              rows={3}
               value={draft.top_artists}
               onChange={(e) => setDraft({ ...draft, top_artists: e.target.value })}
-              placeholder="M83, The Weeknd, Daft Punk"
+              placeholder={'M83\nTyler, The Creator\nDaft Punk'}
               className={inputCls}
             />
           </div>
 
           <div>
             <label htmlFor={`${idPrefix}-genres`} className={labelCls}>
-              Top 5 Genres (comma separated)
+              Top 5 Genres (one per line)
             </label>
-            <input
+            <textarea
               id={`${idPrefix}-genres`}
+              rows={3}
               value={draft.top_genres}
               onChange={(e) => setDraft({ ...draft, top_genres: e.target.value })}
-              placeholder="Synthpop, Indie Rock"
+              placeholder={'Synthpop\nIndie Rock\nHouse'}
               className={inputCls}
             />
           </div>
@@ -285,7 +272,7 @@ export function SubmissionDetailsPanel({
 
           <div>
             <label htmlFor={`${idPrefix}-age`} className={labelCls}>
-              Listening Age 2.0
+              Listening Age
             </label>
             <input
               id={`${idPrefix}-age`}
@@ -529,14 +516,38 @@ export function SubmissionDetailsPanel({
               mono
             />
             <DetailItem label="Intro Track" value={submission.intro_track} />
-            <DetailItem
-              label="Top 5 Artists"
-              value={submission.top_artists.length > 0 ? submission.top_artists.join(', ') : null}
-            />
-            <DetailItem
-              label="Top 5 Genres"
-              value={submission.top_genres.length > 0 ? submission.top_genres.join(', ') : null}
-            />
+            <div className="space-y-0.5">
+              <dt className="text-xs font-medium text-[#8B9690]">Top 5 Artists</dt>
+              <dd className="text-sm text-[#F5F7F5]">
+                {submission.top_artists.length > 0 ? (
+                  <ol className="list-decimal list-inside space-y-0.5">
+                    {submission.top_artists.map((artist, i) => (
+                      <li key={i} className="text-[#F5F7F5]">
+                        {artist}
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <span className="text-[#8B9690]">—</span>
+                )}
+              </dd>
+            </div>
+            <div className="space-y-0.5">
+              <dt className="text-xs font-medium text-[#8B9690]">Top 5 Genres</dt>
+              <dd className="text-sm text-[#F5F7F5]">
+                {submission.top_genres.length > 0 ? (
+                  <ol className="list-decimal list-inside space-y-0.5">
+                    {submission.top_genres.map((genre, i) => (
+                      <li key={i} className="text-[#F5F7F5]">
+                        {genre}
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <span className="text-[#8B9690]">—</span>
+                )}
+              </dd>
+            </div>
             <DetailItem
               label="Minutes Listened"
               value={
@@ -547,7 +558,7 @@ export function SubmissionDetailsPanel({
               mono
             />
             <DetailItem
-              label="Listening Age 2.0"
+              label="Listening Age"
               value={submission.listening_age != null ? String(submission.listening_age) : null}
               mono
             />

@@ -992,13 +992,13 @@ class QuizGenerator:
                         position=0,
                         category=RoundCategory.MINUTES_AND_AGE,
                         kind=QuestionKind.NUMERIC_GUESS,
-                        prompt=f"What is {sub.nickname}'s Listening Age 2.0?",
+                        prompt=f"What is {sub.nickname}'s Listening Age?",
                         subtitle="Dial in your closest age guess",
                         correct_numeric_value=float(age),
                         numeric_unit="years old",
                         numeric_min=10.0,
                         numeric_max=90.0,
-                        reveal_detail=f"{sub.nickname}'s Listening Age 2.0 is {age}.",
+                        reveal_detail=f"{sub.nickname}'s Listening Age is {age}.",
                         subject_nickname=sub.nickname,
                     )
                 )
@@ -1011,8 +1011,8 @@ class QuizGenerator:
                         position=0,
                         category=RoundCategory.MINUTES_AND_AGE,
                         kind=QuestionKind.MULTIPLE_CHOICE,
-                        prompt=f"Whose Listening Age 2.0 came out as {age}?",
-                        subtitle="Wrapped 2026 Listening Age 2.0",
+                        prompt=f"Whose Listening Age came out as {age}?",
+                        subtitle="Wrapped 2026 Listening Age",
                         options=opts,
                         correct_option_index=correct_idx,
                         reveal_detail=f"{sub.nickname} has a Listening Age of {age}.",
@@ -1159,7 +1159,7 @@ class QuizGenerator:
                     )
                 )
 
-        # 2. Oldest & youngest Listening Age 2.0
+        # 2. Oldest & youngest Listening Age
         age_subs = [s for s in submissions if s.listening_age is not None]
         if len(age_subs) >= 2:
             max_age = max(s.listening_age or 0 for s in age_subs)
@@ -1173,7 +1173,7 @@ class QuizGenerator:
                         position=0,
                         category=RoundCategory.SUPERLATIVES_GENRES,
                         kind=QuestionKind.MULTIPLE_CHOICE,
-                        prompt="Who has the OLDEST Listening Age 2.0 in the room?",
+                        prompt="Who has the OLDEST Listening Age in the room?",
                         subtitle="Group Superlative",
                         options=opts,
                         correct_option_index=correct_idx,
@@ -1193,7 +1193,7 @@ class QuizGenerator:
                         position=0,
                         category=RoundCategory.SUPERLATIVES_GENRES,
                         kind=QuestionKind.MULTIPLE_CHOICE,
-                        prompt="Who has the YOUNGEST Listening Age 2.0 in the room?",
+                        prompt="Who has the YOUNGEST Listening Age in the room?",
                         subtitle="Group Superlative",
                         options=opts,
                         correct_option_index=correct_idx,
