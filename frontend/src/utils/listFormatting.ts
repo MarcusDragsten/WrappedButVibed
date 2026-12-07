@@ -3,24 +3,21 @@ export interface SongRow {
   artist: string;
 }
 
-export function formatTopSongs(rows: SongRow[]): string[] {
-  return rows
-    .map(({ title, artist }) => {
-      const t = title.trim();
-      const a = artist.trim();
-      if (t && a) return `${t} - ${a}`;
-      return t || a;
-    })
-    .filter(Boolean)
-    .slice(0, 5);
-}
-
-export function formatAlbumEntry(title: string, artist: string): string | null {
+export function formatTitleArtist(title: string, artist: string): string | null {
   const t = title.trim();
   const a = artist.trim();
   if (t && a) return `${t} - ${a}`;
   return t || a || null;
 }
+
+export function formatTopSongs(rows: SongRow[]): string[] {
+  return rows
+    .map(({ title, artist }) => formatTitleArtist(title, artist) ?? '')
+    .filter(Boolean)
+    .slice(0, 5);
+}
+
+export const formatAlbumEntry = formatTitleArtist;
 
 export function formatRankedList(rows: string[]): string[] {
   return rows

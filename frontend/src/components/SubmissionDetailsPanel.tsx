@@ -508,6 +508,7 @@ export function SubmissionDetailsPanel({
               maxLength={160}
               value={draft.audio_twin_gift_song}
               onChange={(e) => setDraft({ ...draft, audio_twin_gift_song: e.target.value })}
+              placeholder="e.g. Starlight - Muse"
               className={inputCls}
             />
           </div>
