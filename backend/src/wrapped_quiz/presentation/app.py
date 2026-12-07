@@ -14,7 +14,13 @@ from wrapped_quiz.infrastructure.db import Database
 from wrapped_quiz.infrastructure.security import TokenCipher
 from wrapped_quiz.infrastructure.spotify import SpotifyClient
 from wrapped_quiz.infrastructure.ws_hub import WebSocketHub
-from wrapped_quiz.presentation import auth_router, game_router, quiz_router, spotify_router
+from wrapped_quiz.presentation import (
+    auth_router,
+    game_router,
+    quiz_router,
+    spotify_router,
+    team_wrapped_router,
+)
 
 
 def create_app(
@@ -61,6 +67,7 @@ def create_app(
 
     app.include_router(auth_router.router)
     app.include_router(quiz_router.router)
+    app.include_router(team_wrapped_router.router)
     app.include_router(spotify_router.router)
     app.include_router(game_router.router)
 

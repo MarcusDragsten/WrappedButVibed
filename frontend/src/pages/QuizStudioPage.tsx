@@ -450,15 +450,35 @@ export function QuizStudioPage() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={launchGame}
-            disabled={questions.length === 0}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#1ED760] px-5 py-2.5 text-sm font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-40"
-          >
-            <Play className="h-4 w-4" aria-hidden="true" />
-            Launch Big Screen ({questions.length} Qs)
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {submissions.length > 0 ? (
+              <Link
+                to={`/host/quizzes/${quiz.id}/wrapped`}
+                className="inline-flex items-center gap-2 rounded-lg border border-[#1ED760]/40 bg-[#1ED760]/10 px-4 py-2.5 text-sm font-bold text-[#1ED760] hover:bg-[#1ED760]/20"
+              >
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
+                Team Wrapped
+              </Link>
+            ) : (
+              <button
+                type="button"
+                disabled
+                className="inline-flex items-center gap-2 rounded-lg border border-[#2A3137] bg-[#0B0D0E] px-4 py-2.5 text-sm font-bold text-[#8B9690] opacity-50"
+              >
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
+                Team Wrapped
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={launchGame}
+              disabled={questions.length === 0}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#1ED760] px-5 py-2.5 text-sm font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-40"
+            >
+              <Play className="h-4 w-4" aria-hidden="true" />
+              Launch Big Screen ({questions.length} Qs)
+            </button>
+          </div>
         </div>
 
         <nav className="mx-auto flex max-w-6xl gap-1 px-6">

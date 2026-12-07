@@ -1,0 +1,668 @@
+from __future__ import annotations
+
+import re
+import statistics
+import unicodedata
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from typing import Literal
+
+from wrapped_quiz.domain.entities import SOUND_STATUS_CHOICES, WrappedSubmission
+
+Archetype = Literal[
+    "Obsessive Repeater",
+    "Heavy Explorer",
+    "Endless Explorer",
+    "Casual Tuner",
+]
+
+
+@dataclass(frozen=True)
+class TeamTotals:
+    member_count: int
+    minutes_member_count: int
+    total_minutes: int
+    total_hours: int
+    total_days: float
+    avg_minutes: int | None
+    total_songs_discovered: int | None
+    total_artists_discovered: int | None
+    total_genres_explored: int | None
+    avg_listening_age: float | None
+
+
+@dataclass(frozen=True)
+class MinutesRankingEntry:
+    nickname: str
+    minutes_listened: int
+    pct_of_max: float
+
+
+@dataclass(frozen=True)
+class MinutesRanking:
+    entries: list[MinutesRankingEntry]
+    team_avg_minutes: int | None
+
+
+@dataclass(frozen=True)
+class ExplorerPoint:
+    nickname: str
+    minutes: int
+    count: int
+    ratio_min_per_item: float | None
+    quadrant: Archetype
+
+
+@dataclass(frozen=True)
+class ExplorerVsRepeater:
+    x_metric: Literal["songs", "artists"]
+    median_minutes: float | None
+    median_count: float | None
+    points: list[ExplorerPoint]
+
+
+@dataclass(frozen=True)
+class ListeningAgeEntry:
+    nickname: str
+    listening_age: int
+
+
+@dataclass(frozen=True)
+class ListeningAges:
+    entries: list[ListeningAgeEntry]
+    avg_age: float | None
+    youngest: ListeningAgeEntry | None
+    oldest: ListeningAgeEntry | None
+
+
+@dataclass(frozen=True)
+class SoundStatusSlice:
+    status: str
+    count: int
+    pct: float
+    nicknames: list[str]
+
+
+@dataclass(frozen=True)
+class SharedItem:
+    name: str
+    count: int
+    nicknames: list[str]
+
+
+@dataclass(frozen=True)
+class MusicalSoulmates:
+    pair: tuple[str, str]
+    shared_artists: list[str]
+    shared_songs: list[str]
+    shared_genres: list[str]
+    shared_album: str | None
+    score: int
+
+
+@dataclass(frozen=True)
+class LoneWolf:
+    nickname: str
+    total_shared_items: int
+    unique_sample: list[str]
+
+
+@dataclass(frozen=True)
+class SuperfanEntry:
+    nickname: str
+    artist: str | None
+    global_fan_rank: int | None
+    rank_pct: float | None
+    listening_power: int | None
+
+
+@dataclass(frozen=True)
+class BiggestSuperfan:
+    by_global_rank: SuperfanEntry | None
+    by_listening_power: SuperfanEntry | None
+
+
+@dataclass(frozen=True)
+class MostObsessedLoop:
+    nickname: str
+    play_count: int
+    song: str | None
+
+
+@dataclass(frozen=True)
+class SuperlativeLeader:
+    nickname: str
+    value: int
+
+
+@dataclass(frozen=True)
+class TeamAwards:
+    musical_soulmates: MusicalSoulmates | None
+    lone_wolf: LoneWolf | None
+    team_top_artists: list[SharedItem]
+    team_top_genres: list[SharedItem]
+    biggest_superfan: BiggestSuperfan | None
+    most_obsessed_loop: MostObsessedLoop | None
+    most_minutes: SuperlativeLeader | None
+    most_genres: SuperlativeLeader | None
+    most_songs: SuperlativeLeader | None
+    most_artists: SuperlativeLeader | None
+
+
+@dataclass(frozen=True)
+class LocationGroup:
+    location: str
+    nicknames: list[str]
+
+
+@dataclass(frozen=True)
+class AudioTwinEntry:
+    location: str
+    nickname: str
+    gift_song: str | None
+
+
+@dataclass(frozen=True)
+class TeamLocations:
+    listening_places: list[LocationGroup]
+    audio_twins: list[AudioTwinEntry]
+
+
+@dataclass(frozen=True)
+class TeamWrappedStats:
+    totals: TeamTotals
+    minutes_ranking: MinutesRanking
+    explorer_vs_repeater: ExplorerVsRepeater
+    listening_ages: ListeningAges
+    sound_statuses: list[SoundStatusSlice]
+    awards: TeamAwards
+    locations: TeamLocations
+
+
+def _norm(text: str) -> str:
+    folded = "".join(
+        ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch)
+    )
+    return re.sub(r"[^a-z0-9]+", " ", folded.lower()).strip()
+
+
+_CANONICAL_SOUND_STATUS = {_norm(choice): choice for choice in SOUND_STATUS_CHOICES}
+
+
+def _pick_display_label(labels: list[str]) -> str:
+    counts = Counter(labels)
+    best_count = max(counts.values())
+    for label in labels:
+        if counts[label] == best_count:
+            return label
+    return labels[0]
+
+
+def _group_shared_items(
+    submissions: list[WrappedSubmission],
+    getter: Literal["top_artists", "top_genres"],
+    limit: int,
+) -> list[SharedItem]:
+    labels_by_key: dict[str, list[str]] = defaultdict(list)
+    nicks_by_key: dict[str, list[str]] = defaultdict(list)
+
+    for sub in submissions:
+        seen_for_member: set[str] = set()
+        for raw in getattr(sub, getter):
+            clean = raw.strip()
+            key = _norm(clean)
+            if not key or key in seen_for_member:
+                continue
+            seen_for_member.add(key)
+            labels_by_key[key].append(clean)
+            nicks_by_key[key].append(sub.nickname)
+
+    if not labels_by_key:
+        return []
+
+    items = [
+        SharedItem(
+            name=_pick_display_label(labels_by_key[key]),
+            count=len(nicks_by_key[key]),
+            nicknames=nicks_by_key[key],
+        )
+        for key in labels_by_key
+    ]
+    items.sort(key=lambda item: (-item.count, item.name.lower()))
+    shared = [item for item in items if item.count >= 2]
+    return (shared or items)[:limit]
+
+
+def _compute_totals(submissions: list[WrappedSubmission]) -> TeamTotals:
+    minutes_vals = [s.minutes_listened for s in submissions if s.minutes_listened is not None]
+    total_minutes = sum(minutes_vals)
+    minutes_count = len(minutes_vals)
+
+    songs_vals = [s.songs_count for s in submissions if s.songs_count is not None]
+    artists_vals = [s.artists_count for s in submissions if s.artists_count is not None]
+    genres_vals = [s.genres_count for s in submissions if s.genres_count is not None]
+    age_vals = [s.listening_age for s in submissions if s.listening_age is not None]
+
+    return TeamTotals(
+        member_count=len(submissions),
+        minutes_member_count=minutes_count,
+        total_minutes=total_minutes,
+        total_hours=round(total_minutes / 60) if minutes_count else 0,
+        total_days=round(total_minutes / 1440, 1) if minutes_count else 0.0,
+        avg_minutes=round(total_minutes / minutes_count) if minutes_count else None,
+        total_songs_discovered=sum(songs_vals) if songs_vals else None,
+        total_artists_discovered=sum(artists_vals) if artists_vals else None,
+        total_genres_explored=sum(genres_vals) if genres_vals else None,
+        avg_listening_age=round(sum(age_vals) / len(age_vals), 1) if age_vals else None,
+    )
+
+
+def _compute_minutes_ranking(submissions: list[WrappedSubmission]) -> MinutesRanking:
+    ranked = sorted(
+        (s for s in submissions if s.minutes_listened is not None),
+        key=lambda s: (-(s.minutes_listened or 0), s.nickname.lower()),
+    )
+    if not ranked:
+        return MinutesRanking(entries=[], team_avg_minutes=None)
+
+    max_minutes = ranked[0].minutes_listened or 0
+    avg_minutes = round(sum(s.minutes_listened or 0 for s in ranked) / len(ranked))
+    entries = [
+        MinutesRankingEntry(
+            nickname=s.nickname,
+            minutes_listened=s.minutes_listened or 0,
+            pct_of_max=round(((s.minutes_listened or 0) / max_minutes) * 100, 1)
+            if max_minutes > 0
+            else 0.0,
+        )
+        for s in ranked
+    ]
+    return MinutesRanking(entries=entries, team_avg_minutes=avg_minutes)
+
+
+def _compute_explorer_vs_repeater(submissions: list[WrappedSubmission]) -> ExplorerVsRepeater:
+    song_rows = [
+        (s.nickname, s.minutes_listened, s.songs_count)
+        for s in submissions
+        if s.minutes_listened is not None and s.songs_count is not None
+    ]
+    artist_rows = [
+        (s.nickname, s.minutes_listened, s.artists_count)
+        for s in submissions
+        if s.minutes_listened is not None and s.artists_count is not None
+    ]
+
+    if len(song_rows) >= 2:
+        x_metric: Literal["songs", "artists"] = "songs"
+        rows = song_rows
+    elif len(artist_rows) >= 2:
+        x_metric = "artists"
+        rows = artist_rows
+    elif song_rows:
+        x_metric = "songs"
+        rows = song_rows
+    elif artist_rows:
+        x_metric = "artists"
+        rows = artist_rows
+    else:
+        return ExplorerVsRepeater(
+            x_metric="songs", median_minutes=None, median_count=None, points=[]
+        )
+
+    median_minutes = float(statistics.median(m for _, m, _ in rows))
+    median_count = float(statistics.median(c for _, _, c in rows))
+
+    points: list[ExplorerPoint] = []
+    for nickname, minutes, count in rows:
+        high_minutes = minutes >= median_minutes
+        high_variety = count >= median_count
+        if high_minutes and not high_variety:
+            quadrant: Archetype = "Obsessive Repeater"
+        elif high_minutes and high_variety:
+            quadrant = "Heavy Explorer"
+        elif not high_minutes and high_variety:
+            quadrant = "Endless Explorer"
+        else:
+            quadrant = "Casual Tuner"
+
+        ratio = round(minutes / count, 1) if count > 0 else None
+        points.append(
+            ExplorerPoint(
+                nickname=nickname,
+                minutes=minutes,
+                count=count,
+                ratio_min_per_item=ratio,
+                quadrant=quadrant,
+            )
+        )
+
+    points.sort(key=lambda p: (-p.minutes, p.nickname.lower()))
+    return ExplorerVsRepeater(
+        x_metric=x_metric,
+        median_minutes=round(median_minutes, 1),
+        median_count=round(median_count, 1),
+        points=points,
+    )
+
+
+def _compute_listening_ages(submissions: list[WrappedSubmission]) -> ListeningAges:
+    entries = [
+        ListeningAgeEntry(nickname=s.nickname, listening_age=s.listening_age)
+        for s in sorted(
+            (s for s in submissions if s.listening_age is not None),
+            key=lambda s: (s.listening_age or 0, s.nickname.lower()),
+        )
+        if s.listening_age is not None
+    ]
+    if not entries:
+        return ListeningAges(entries=[], avg_age=None, youngest=None, oldest=None)
+    avg_age = round(sum(e.listening_age for e in entries) / len(entries), 1)
+    return ListeningAges(
+        entries=entries,
+        avg_age=avg_age,
+        youngest=entries[0],
+        oldest=entries[-1],
+    )
+
+
+def _compute_sound_statuses(submissions: list[WrappedSubmission]) -> list[SoundStatusSlice]:
+    labels_by_key: dict[str, list[str]] = defaultdict(list)
+    nicks_by_key: dict[str, list[str]] = defaultdict(list)
+
+    for sub in submissions:
+        if not sub.sound_status or not sub.sound_status.strip():
+            continue
+        clean = sub.sound_status.strip()
+        key = _norm(clean)
+        if not key:
+            continue
+        labels_by_key[key].append(clean)
+        nicks_by_key[key].append(sub.nickname)
+
+    total = sum(len(nicks) for nicks in nicks_by_key.values())
+    if total == 0:
+        return []
+
+    slices = [
+        SoundStatusSlice(
+            status=_CANONICAL_SOUND_STATUS.get(key) or _pick_display_label(labels_by_key[key]),
+            count=len(nicks_by_key[key]),
+            pct=round((len(nicks_by_key[key]) / total) * 100, 1),
+            nicknames=nicks_by_key[key],
+        )
+        for key in nicks_by_key
+    ]
+    slices.sort(key=lambda s: (-s.count, s.status.lower()))
+    return slices
+
+
+def _member_taste_map(values: list[str]) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for raw in values:
+        clean = raw.strip()
+        key = _norm(clean)
+        if key and key not in result:
+            result[key] = clean
+    return result
+
+
+def _compute_soulmates_and_lone_wolf(
+    submissions: list[WrappedSubmission],
+) -> tuple[MusicalSoulmates | None, LoneWolf | None]:
+    profiles: list[
+        tuple[str, dict[str, str], dict[str, str], dict[str, str], tuple[str, str] | None]
+    ] = []
+    for sub in submissions:
+        artists = _member_taste_map(sub.top_artists)
+        songs = _member_taste_map(sub.top_songs)
+        genres = _member_taste_map(sub.top_genres)
+        album: tuple[str, str] | None = None
+        if sub.top_album and sub.top_album.strip():
+            clean_album = sub.top_album.strip()
+            album_key = _norm(clean_album)
+            if album_key:
+                album = (album_key, clean_album)
+        profiles.append((sub.nickname, artists, songs, genres, album))
+
+    best_soulmates: MusicalSoulmates | None = None
+    best_key: tuple[int, int, int, str, str] | None = None
+
+    for i in range(len(profiles)):
+        nick_a, artists_a, songs_a, genres_a, album_a = profiles[i]
+        for j in range(i + 1, len(profiles)):
+            nick_b, artists_b, songs_b, genres_b, album_b = profiles[j]
+            shared_artist_keys = sorted(set(artists_a) & set(artists_b))
+            shared_song_keys = sorted(set(songs_a) & set(songs_b))
+            shared_genre_keys = sorted(set(genres_a) & set(genres_b))
+            shared_album = (
+                album_a[1] if album_a and album_b and album_a[0] == album_b[0] else None
+            )
+
+            score = (
+                2 * len(shared_artist_keys)
+                + 3 * len(shared_song_keys)
+                + len(shared_genre_keys)
+                + (2 if shared_album else 0)
+            )
+            if score <= 0:
+                continue
+
+            rank_key = (
+                score,
+                len(shared_song_keys),
+                len(shared_artist_keys),
+                nick_a.lower(),
+                nick_b.lower(),
+            )
+            if best_key is None or (
+                rank_key[:3] > best_key[:3]
+                or (rank_key[:3] == best_key[:3] and rank_key[3:] < best_key[3:])
+            ):
+                best_key = rank_key
+                best_soulmates = MusicalSoulmates(
+                    pair=(nick_a, nick_b),
+                    shared_artists=[artists_a[k] for k in shared_artist_keys],
+                    shared_songs=[songs_a[k] for k in shared_song_keys],
+                    shared_genres=[genres_a[k] for k in shared_genre_keys],
+                    shared_album=shared_album,
+                    score=score,
+                )
+
+    # Lone Wolf: among players with >=2 items across artists/songs/genres (when >=3 qualify)
+    eligible_indices = [
+        idx
+        for idx, (_, artists, songs, genres, _) in enumerate(profiles)
+        if len(artists) + len(songs) + len(genres) >= 2
+    ]
+    lone_wolf: LoneWolf | None = None
+    if len(eligible_indices) >= 3:
+        artist_counts: Counter[str] = Counter()
+        song_counts: Counter[str] = Counter()
+        genre_counts: Counter[str] = Counter()
+        for _, artists, songs, genres, _ in profiles:
+            artist_counts.update(artists.keys())
+            song_counts.update(songs.keys())
+            genre_counts.update(genres.keys())
+
+        best_wolf_key: tuple[int, int, int, str] | None = None
+        for idx in eligible_indices:
+            nick, artists, songs, genres, _ = profiles[idx]
+            shared_distinct = (
+                sum(1 for k in artists if artist_counts[k] > 1)
+                + sum(1 for k in songs if song_counts[k] > 1)
+                + sum(1 for k in genres if genre_counts[k] > 1)
+            )
+            pairwise_overlap = (
+                sum(artist_counts[k] - 1 for k in artists)
+                + sum(song_counts[k] - 1 for k in songs)
+                + sum(genre_counts[k] - 1 for k in genres)
+            )
+            total_items = len(artists) + len(songs) + len(genres)
+            # Lowest distinct shared items, then lowest pairwise overlap, then most submitted items
+            candidate_key = (shared_distinct, pairwise_overlap, -total_items, nick.lower())
+            if best_wolf_key is None or candidate_key < best_wolf_key:
+                best_wolf_key = candidate_key
+                unique_items = (
+                    [v for k, v in artists.items() if artist_counts[k] == 1]
+                    + [v for k, v in songs.items() if song_counts[k] == 1]
+                    + [v for k, v in genres.items() if genre_counts[k] == 1]
+                )
+                sample = (
+                    unique_items[:3]
+                    if unique_items
+                    else (list(artists.values()) + list(songs.values()) + list(genres.values()))[:3]
+                )
+                lone_wolf = LoneWolf(
+                    nickname=nick,
+                    total_shared_items=shared_distinct,
+                    unique_sample=sample,
+                )
+
+    return best_soulmates, lone_wolf
+
+
+def _compute_superlative(
+    submissions: list[WrappedSubmission],
+    attr: Literal["minutes_listened", "genres_count", "songs_count", "artists_count"],
+) -> SuperlativeLeader | None:
+    candidates = [
+        (s.nickname, getattr(s, attr))
+        for s in submissions
+        if getattr(s, attr) is not None and getattr(s, attr) > 0
+    ]
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (-item[1], item[0].lower()))
+    return SuperlativeLeader(nickname=candidates[0][0], value=candidates[0][1])
+
+
+def _compute_awards(submissions: list[WrappedSubmission]) -> TeamAwards:
+    soulmates, lone_wolf = _compute_soulmates_and_lone_wolf(submissions)
+    team_top_artists = _group_shared_items(submissions, "top_artists", limit=5)
+    team_top_genres = _group_shared_items(submissions, "top_genres", limit=6)
+
+    rank_candidates = [s for s in submissions if s.top_artist_global_fan_rank is not None]
+    by_global_rank: SuperfanEntry | None = None
+    if rank_candidates:
+        rank_candidates.sort(
+            key=lambda s: (
+                s.top_artist_global_fan_rank or 0,
+                s.top_artist_rank_pct if s.top_artist_rank_pct is not None else 101.0,
+                -(s.listening_power or 0),
+                s.nickname.lower(),
+            )
+        )
+        top = rank_candidates[0]
+        by_global_rank = SuperfanEntry(
+            nickname=top.nickname,
+            artist=top.top_artists[0] if top.top_artists else None,
+            global_fan_rank=top.top_artist_global_fan_rank,
+            rank_pct=top.top_artist_rank_pct,
+            listening_power=top.listening_power,
+        )
+
+    power_candidates = [s for s in submissions if s.listening_power is not None]
+    by_listening_power: SuperfanEntry | None = None
+    if power_candidates:
+        power_candidates.sort(
+            key=lambda s: (
+                -(s.listening_power or 0),
+                s.top_artist_global_fan_rank or 999_999_999,
+                s.nickname.lower(),
+            )
+        )
+        top = power_candidates[0]
+        by_listening_power = SuperfanEntry(
+            nickname=top.nickname,
+            artist=top.top_artists[0] if top.top_artists else None,
+            global_fan_rank=top.top_artist_global_fan_rank,
+            rank_pct=top.top_artist_rank_pct,
+            listening_power=top.listening_power,
+        )
+
+    biggest_superfan = (
+        BiggestSuperfan(by_global_rank=by_global_rank, by_listening_power=by_listening_power)
+        if by_global_rank or by_listening_power
+        else None
+    )
+
+    loop_candidates = [
+        s
+        for s in submissions
+        if s.top_song_play_count is not None and s.top_song_play_count > 0
+    ]
+    most_obsessed_loop: MostObsessedLoop | None = None
+    if loop_candidates:
+        loop_candidates.sort(
+            key=lambda s: (-(s.top_song_play_count or 0), s.nickname.lower())
+        )
+        top = loop_candidates[0]
+        most_obsessed_loop = MostObsessedLoop(
+            nickname=top.nickname,
+            play_count=top.top_song_play_count or 0,
+            song=top.top_songs[0] if top.top_songs else None,
+        )
+
+    return TeamAwards(
+        musical_soulmates=soulmates,
+        lone_wolf=lone_wolf,
+        team_top_artists=team_top_artists,
+        team_top_genres=team_top_genres,
+        biggest_superfan=biggest_superfan,
+        most_obsessed_loop=most_obsessed_loop,
+        most_minutes=_compute_superlative(submissions, "minutes_listened"),
+        most_genres=_compute_superlative(submissions, "genres_count"),
+        most_songs=_compute_superlative(submissions, "songs_count"),
+        most_artists=_compute_superlative(submissions, "artists_count"),
+    )
+
+
+def _compute_locations(submissions: list[WrappedSubmission]) -> TeamLocations:
+    place_labels: dict[str, list[str]] = defaultdict(list)
+    place_nicks: dict[str, list[str]] = defaultdict(list)
+
+    for sub in submissions:
+        if not sub.listening_place or not sub.listening_place.strip():
+            continue
+        clean = sub.listening_place.strip()
+        key = _norm(clean)
+        if not key:
+            continue
+        place_labels[key].append(clean)
+        place_nicks[key].append(sub.nickname)
+
+    listening_places = [
+        LocationGroup(
+            location=_pick_display_label(place_labels[key]),
+            nicknames=place_nicks[key],
+        )
+        for key in place_nicks
+    ]
+    listening_places.sort(key=lambda g: (-len(g.nicknames), g.location.lower()))
+
+    audio_twins = [
+        AudioTwinEntry(
+            location=sub.audio_twin_location.strip(),
+            nickname=sub.nickname,
+            gift_song=(sub.audio_twin_gift_song.strip() or None)
+            if sub.audio_twin_gift_song
+            else None,
+        )
+        for sub in submissions
+        if sub.audio_twin_location and sub.audio_twin_location.strip()
+    ]
+    audio_twins.sort(key=lambda t: (t.location.lower(), t.nickname.lower()))
+
+    return TeamLocations(listening_places=listening_places, audio_twins=audio_twins)
+
+
+def compute_team_wrapped(submissions: list[WrappedSubmission]) -> TeamWrappedStats:
+    return TeamWrappedStats(
+        totals=_compute_totals(submissions),
+        minutes_ranking=_compute_minutes_ranking(submissions),
+        explorer_vs_repeater=_compute_explorer_vs_repeater(submissions),
+        listening_ages=_compute_listening_ages(submissions),
+        sound_statuses=_compute_sound_statuses(submissions),
+        awards=_compute_awards(submissions),
+        locations=_compute_locations(submissions),
+    )

@@ -177,6 +177,7 @@ export interface LeaderboardEntry {
 export interface LiveGameState {
   type: 'state';
   pin: string;
+  quiz_id: string;
   quiz_title: string;
   phase: GamePhase;
   question_index: number;
@@ -220,3 +221,124 @@ export const CATEGORY_LABELS: Record<RoundCategory, string> = {
   vibe_cards: '2026 Vibe Card',
   superlatives_genres: 'Group Superlative',
 };
+
+export type ExplorerArchetype =
+  | 'Obsessive Repeater'
+  | 'Heavy Explorer'
+  | 'Endless Explorer'
+  | 'Casual Tuner';
+
+export interface TeamTotals {
+  member_count: number;
+  minutes_member_count: number;
+  total_minutes: number;
+  total_hours: number;
+  total_days: number;
+  avg_minutes: number | null;
+  total_songs_discovered: number | null;
+  total_artists_discovered: number | null;
+  total_genres_explored: number | null;
+  avg_listening_age: number | null;
+}
+
+export interface MinutesRankingEntry {
+  nickname: string;
+  minutes_listened: number;
+  pct_of_max: number;
+}
+
+export interface ExplorerPoint {
+  nickname: string;
+  minutes: number;
+  count: number;
+  ratio_min_per_item: number | null;
+  quadrant: ExplorerArchetype;
+}
+
+export interface ListeningAgeEntry {
+  nickname: string;
+  listening_age: number;
+}
+
+export interface SoundStatusSlice {
+  status: string;
+  count: number;
+  pct: number;
+  nicknames: string[];
+}
+
+export interface SharedItem {
+  name: string;
+  count: number;
+  nicknames: string[];
+}
+
+export interface SuperfanEntry {
+  nickname: string;
+  artist: string | null;
+  global_fan_rank: number | null;
+  rank_pct: number | null;
+  listening_power: number | null;
+}
+
+export interface SuperlativeLeader {
+  nickname: string;
+  value: number;
+}
+
+export interface TeamWrappedData {
+  quiz_id: string;
+  quiz_title: string;
+  totals: TeamTotals;
+  minutes_ranking: {
+    entries: MinutesRankingEntry[];
+    team_avg_minutes: number | null;
+  };
+  explorer_vs_repeater: {
+    x_metric: 'songs' | 'artists';
+    median_minutes: number | null;
+    median_count: number | null;
+    points: ExplorerPoint[];
+  };
+  listening_ages: {
+    entries: ListeningAgeEntry[];
+    avg_age: number | null;
+    youngest: ListeningAgeEntry | null;
+    oldest: ListeningAgeEntry | null;
+  };
+  sound_statuses: SoundStatusSlice[];
+  awards: {
+    musical_soulmates: {
+      pair: [string, string];
+      shared_artists: string[];
+      shared_songs: string[];
+      shared_genres: string[];
+      shared_album: string | null;
+      score: number;
+    } | null;
+    lone_wolf: {
+      nickname: string;
+      total_shared_items: number;
+      unique_sample: string[];
+    } | null;
+    team_top_artists: SharedItem[];
+    team_top_genres: SharedItem[];
+    biggest_superfan: {
+      by_global_rank: SuperfanEntry | null;
+      by_listening_power: SuperfanEntry | null;
+    } | null;
+    most_obsessed_loop: {
+      nickname: string;
+      play_count: number;
+      song: string | null;
+    } | null;
+    most_minutes: SuperlativeLeader | null;
+    most_genres: SuperlativeLeader | null;
+    most_songs: SuperlativeLeader | null;
+    most_artists: SuperlativeLeader | null;
+  };
+  locations: {
+    listening_places: { location: string; nicknames: string[] }[];
+    audio_twins: { location: string; nickname: string; gift_song: string | null }[];
+  };
+}
