@@ -6,12 +6,12 @@ Host a game from your laptop or TV with an embedded Spotify Web Playback SDK pla
 
 ## Features
 - **Two ways to collect Wrapped 2026 stats** (kept privately in your database, never in Git):
-  - **Shareable Intake Form (`/submit/:token`)**: QR-shareable link with Open/Close toggle and one-click **Purge Data** privacy wipe. Supports Top 5 Songs (+ #1 song play count), Top 5 Artists, Top 5 Genres, Minutes Listened, Top Album, Top Podcast, **Intro Track**, **Listening Age 2.0**, **Sound Status**, **Listening Place**, **Your Year as a Book**, **Top Artist Trading Card** (*Listening Power* 1–1,000 + global rank %), and **Audio Twin** (location + gift song).
+  - **Shareable Intake Form (`/submit/:token`)**: QR-shareable link with Open/Close toggle and one-click **Purge Data** privacy wipe. Supports Top 5 Songs (+ #1 song play count), Top 5 Artists, Top 5 Genres, Minutes Listened, Top Album, Top Podcast, **Intro Track**, **Listening Age**, **Sound Status**, **Listening Place**, **Your Year as a Book**, **Top Artist Trading Card** (*Listening Power* 1–1,000 + global rank %), and **Audio Twin** (location + gift song).
   - **CSV / Excel Import (`.csv`, `.xlsx`)**: Upload Microsoft Forms exports with automatic column-mapping preview and row-level validation.
 - **Balanced 5-Category Quiz Generator & Studio (`/host/quizzes/:id`)**:
   1. *Mystery Song & Intro Track* (audio rounds with Spoiler Shield + Spotify playlist auto-matching)
   2. *Top Artist Trading Card* (artist + Listening Power & global listener % on reveal)
-  3. *Minutes Listened & Listening Age 2.0* (both multiple-choice and closest-guess numeric rounds)
+  3. *Minutes Listened & Listening Age* (both multiple-choice and closest-guess numeric rounds)
   4. *2026 Vibe Cards* (Sound Status, Listening Place, Year as a Book, Audio Twin)
   5. *Group Superlatives & Top Genres* (most minutes, oldest/youngest Listening Age, highest Listening Power, rarest genre, shared artist overlap)
 - **Host-Only Spotify Integration (2026 Web API compliant)**:

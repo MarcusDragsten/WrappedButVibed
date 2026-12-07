@@ -43,7 +43,7 @@ export function HomePage() {
               Your group&apos;s Spotify Wrapped 2026, live on the big screen.
             </h1>
             <p className="max-w-[60ch] text-lg text-[#B3BDB8]">
-              Collect Top 5 tracks, Listening Age 2.0, Sound Status, and Trading Card Listening
+              Collect Top 5 tracks, Listening Age, Sound Status, and Trading Card Listening
               Power from friends or colleagues. Generate mystery audio rounds, spin tracks in the
               browser with a Spoiler Shield, and let everyone play from their phones with a room PIN.
             </p>

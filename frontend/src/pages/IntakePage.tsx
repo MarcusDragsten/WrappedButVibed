@@ -1,12 +1,17 @@
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CheckCircle2, Disc3, Loader2 } from 'lucide-react';
 import { api } from '../api/client';
+import { formatRankedList, formatTopSongs, type SongRow } from '../utils/listFormatting';
 
 const WAKEUP_NOTICE_DELAY_MS = 3500;
 const WAKEUP_NOTICE_TEXT =
   'Waking up server, hang tight — this can take ~30–60 seconds after idle...';
 const OTHER_SOUND_STATUS = '__other__';
+
+const emptySongRows = (): SongRow[] =>
+  Array.from({ length: 5 }, () => ({ title: '', artist: '' }));
+const emptyRankedRows = (): string[] => Array.from({ length: 5 }, () => '');
 
 export function IntakePage() {
   const { token = '' } = useParams();
@@ -20,15 +25,17 @@ export function IntakePage() {
   const [submittedName, setSubmittedName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [wakingUp, setWakingUp] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const submitAbortRef = useRef<AbortController | null>(null);
   const submitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelConfirmBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const [nickname, setNickname] = useState('');
-  const [topSongs, setTopSongs] = useState('');
+  const [topSongs, setTopSongs] = useState<SongRow[]>(emptySongRows);
   const [topSongPlayCount, setTopSongPlayCount] = useState('');
-  const [topArtists, setTopArtists] = useState('');
-  const [topGenres, setTopGenres] = useState('');
+  const [topArtists, setTopArtists] = useState<string[]>(emptyRankedRows);
+  const [topGenres, setTopGenres] = useState<string[]>(emptyRankedRows);
   const [minutesListened, setMinutesListened] = useState('');
   const [topAlbum, setTopAlbum] = useState('');
   const [topPodcast, setTopPodcast] = useState('');
@@ -86,16 +93,104 @@ export function IntakePage() {
     };
   }, []);
 
-  function splitLinesOrCommas(raw: string): string[] {
-    return raw
-      .split(/[\n,;]+/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 5);
+  useEffect(() => {
+    if (!confirmOpen) return;
+    cancelConfirmBtnRef.current?.focus();
+    if (submitting) return;
+    function onKeyDown(e: globalThis.KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setConfirmOpen(false);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmOpen, submitting]);
+
+  function buildPayload() {
+    return {
+      nickname: nickname.trim(),
+      top_songs: formatTopSongs(topSongs),
+      top_song_play_count: topSongPlayCount ? Number(topSongPlayCount) : null,
+      top_artists: formatRankedList(topArtists),
+      top_genres: formatRankedList(topGenres),
+      minutes_listened: minutesListened ? Number(minutesListened) : null,
+      top_album: topAlbum.trim() || null,
+      top_podcast: topPodcast.trim() || null,
+      intro_track: introTrack.trim() || null,
+      listening_age: listeningAge ? Number(listeningAge) : null,
+      sound_status: soundStatus.trim() || null,
+      listening_place: listeningPlace.trim() || null,
+      year_as_book: yearAsBook.trim() || null,
+      listening_power: listeningPower ? Number(listeningPower) : null,
+      top_artist_rank_pct: topArtistRankPct ? Number(topArtistRankPct) : null,
+      audio_twin_location: audioTwinLocation.trim() || null,
+      audio_twin_gift_song: audioTwinGiftSong.trim() || null,
+    };
   }
 
-  async function handleSubmit(e: FormEvent) {
+  function hasAnyStat(payload: ReturnType<typeof buildPayload>): boolean {
+    return Boolean(
+      payload.top_songs.length ||
+        payload.top_artists.length ||
+        payload.top_genres.length ||
+        payload.minutes_listened !== null ||
+        payload.top_album ||
+        payload.top_podcast ||
+        payload.intro_track ||
+        payload.listening_age !== null ||
+        payload.sound_status ||
+        payload.listening_place ||
+        payload.year_as_book ||
+        payload.listening_power !== null ||
+        payload.audio_twin_location ||
+        payload.audio_twin_gift_song
+    );
+  }
+
+  function countOtherStats(payload: ReturnType<typeof buildPayload>): number {
+    return [
+      payload.top_song_play_count !== null,
+      payload.intro_track !== null,
+      payload.minutes_listened !== null,
+      payload.listening_age !== null,
+      payload.top_album !== null,
+      payload.top_podcast !== null,
+      payload.sound_status !== null,
+      payload.listening_place !== null,
+      payload.year_as_book !== null,
+      payload.listening_power !== null,
+      payload.top_artist_rank_pct !== null,
+      payload.audio_twin_location !== null,
+      payload.audio_twin_gift_song !== null,
+    ].filter(Boolean).length;
+  }
+
+  function handleFormKeyDown(e: KeyboardEvent<HTMLFormElement>) {
+    if (
+      e.key === 'Enter' &&
+      (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)
+    ) {
+      e.preventDefault();
+    }
+  }
+
+  function handleRequestConfirm(e: FormEvent) {
     e.preventDefault();
+    if (submitting) return;
+    const payload = buildPayload();
+    if (!payload.nickname) {
+      setSubmitError('Please enter your nickname.');
+      return;
+    }
+    if (!hasAnyStat(payload)) {
+      setSubmitError('Please fill in at least one Spotify Wrapped 2026 stat before submitting.');
+      return;
+    }
+    setSubmitError('');
+    setConfirmOpen(true);
+  }
+
+  async function handleConfirmedSubmit() {
     if (submitting) return;
 
     const controller = new AbortController();
@@ -107,33 +202,12 @@ export function IntakePage() {
     submitTimerRef.current = setTimeout(() => setWakingUp(true), WAKEUP_NOTICE_DELAY_MS);
 
     try {
-      const res = await api.submitIntake(
-        token,
-        {
-          nickname: nickname.trim(),
-          top_songs: splitLinesOrCommas(topSongs),
-          top_song_play_count: topSongPlayCount ? Number(topSongPlayCount) : null,
-          top_artists: splitLinesOrCommas(topArtists),
-          top_genres: splitLinesOrCommas(topGenres),
-          minutes_listened: minutesListened ? Number(minutesListened) : null,
-          top_album: topAlbum.trim() || null,
-          top_podcast: topPodcast.trim() || null,
-          intro_track: introTrack.trim() || null,
-          listening_age: listeningAge ? Number(listeningAge) : null,
-          sound_status: soundStatus.trim() || null,
-          listening_place: listeningPlace.trim() || null,
-          year_as_book: yearAsBook.trim() || null,
-          listening_power: listeningPower ? Number(listeningPower) : null,
-          top_artist_rank_pct: topArtistRankPct ? Number(topArtistRankPct) : null,
-          audio_twin_location: audioTwinLocation.trim() || null,
-          audio_twin_gift_song: audioTwinGiftSong.trim() || null,
-        },
-        {
-          signal: controller.signal,
-          onWakeupRetry: () => setWakingUp(true),
-        }
-      );
+      const res = await api.submitIntake(token, buildPayload(), {
+        signal: controller.signal,
+        onWakeupRetry: () => setWakingUp(true),
+      });
       if (controller.signal.aborted) return;
+      setConfirmOpen(false);
       setSubmittedName(res.nickname);
     } catch (err) {
       if (controller.signal.aborted) return;
@@ -230,7 +304,7 @@ export function IntakePage() {
             </p>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-8">
+          <form onSubmit={handleRequestConfirm} onKeyDown={handleFormKeyDown} className="space-y-8">
             <section className="rounded-xl border border-[#2A3137] bg-[#14171A] p-6 space-y-4">
               <h2 className="text-xl font-bold">Your Name</h2>
               <div>
@@ -252,19 +326,50 @@ export function IntakePage() {
             <section className="rounded-xl border border-[#2A3137] bg-[#14171A] p-6 space-y-5">
               <h2 className="text-xl font-bold">Top Tracks, Artists &amp; Listening Time</h2>
               <div className="grid gap-5 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label htmlFor="in-songs" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Top 5 Songs — include title and artist (one per line or comma-separated, #1 first)
-                  </label>
-                  <textarea
-                    id="in-songs"
-                    rows={3}
-                    value={topSongs}
-                    onChange={(e) => setTopSongs(e.target.value)}
-                    placeholder={`Midnight City - M83\nEspresso - Sabrina Carpenter\nBlinding Lights - The Weeknd`}
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-3 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
-                  />
-                </div>
+                <fieldset className="sm:col-span-2 space-y-2.5">
+                  <legend className="block text-sm font-medium text-[#B3BDB8]">
+                    Top 5 Songs (#1 first — song title and artist)
+                  </legend>
+                  <div className="space-y-2">
+                    {topSongs.map((row, idx) => (
+                      <div key={idx} className="grid grid-cols-[2rem_1fr_1fr] items-center gap-2">
+                        <span className="tabular-nums-mono text-xs font-bold text-[#1ED760]">
+                          #{idx + 1}
+                        </span>
+                        <input
+                          id={`in-song-title-${idx + 1}`}
+                          aria-label={`Song #${idx + 1} title`}
+                          value={row.title}
+                          onChange={(e) =>
+                            setTopSongs((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, title: e.target.value } : item
+                              )
+                            )
+                          }
+                          placeholder={
+                            idx === 0 ? 'Song title (e.g. Midnight City)' : 'Song title'
+                          }
+                          className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                        />
+                        <input
+                          id={`in-song-artist-${idx + 1}`}
+                          aria-label={`Song #${idx + 1} artist`}
+                          value={row.artist}
+                          onChange={(e) =>
+                            setTopSongs((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, artist: e.target.value } : item
+                              )
+                            )
+                          }
+                          placeholder={idx === 0 ? 'Artist (e.g. M83)' : 'Artist'}
+                          className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </fieldset>
                 <div>
                   <label htmlFor="in-plays" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
                     #1 Song Play Count
@@ -292,30 +397,62 @@ export function IntakePage() {
                     className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
                   />
                 </div>
-                <div className="sm:col-span-2">
-                  <label htmlFor="in-artists" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Top 5 Artists (comma separated, #1 first)
-                  </label>
-                  <input
-                    id="in-artists"
-                    value={topArtists}
-                    onChange={(e) => setTopArtists(e.target.value)}
-                    placeholder="M83, The Weeknd, Daft Punk"
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label htmlFor="in-genres" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Top 5 Genres (comma separated)
-                  </label>
-                  <input
-                    id="in-genres"
-                    value={topGenres}
-                    onChange={(e) => setTopGenres(e.target.value)}
-                    placeholder="Synthpop, Indie Rock, House"
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
-                  />
-                </div>
+                <fieldset className="sm:col-span-2 space-y-2.5">
+                  <legend className="block text-sm font-medium text-[#B3BDB8]">
+                    Top 5 Artists (#1 first)
+                  </legend>
+                  <div className="space-y-2">
+                    {topArtists.map((artist, idx) => (
+                      <div key={idx} className="grid grid-cols-[2rem_1fr] items-center gap-2">
+                        <span className="tabular-nums-mono text-xs font-bold text-[#1ED760]">
+                          #{idx + 1}
+                        </span>
+                        <input
+                          id={`in-artist-${idx + 1}`}
+                          aria-label={`Top artist #${idx + 1}`}
+                          value={artist}
+                          onChange={(e) =>
+                            setTopArtists((prev) =>
+                              prev.map((item, i) => (i === idx ? e.target.value : item))
+                            )
+                          }
+                          placeholder={
+                            idx === 0 ? '#1 Artist (e.g. M83)' : `#${idx + 1} Artist`
+                          }
+                          className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </fieldset>
+                <fieldset className="sm:col-span-2 space-y-2.5">
+                  <legend className="block text-sm font-medium text-[#B3BDB8]">
+                    Top 5 Genres
+                  </legend>
+                  <div className="space-y-2">
+                    {topGenres.map((genre, idx) => (
+                      <div key={idx} className="grid grid-cols-[2rem_1fr] items-center gap-2">
+                        <span className="tabular-nums-mono text-xs font-bold text-[#1ED760]">
+                          #{idx + 1}
+                        </span>
+                        <input
+                          id={`in-genre-${idx + 1}`}
+                          aria-label={`Top genre #${idx + 1}`}
+                          value={genre}
+                          onChange={(e) =>
+                            setTopGenres((prev) =>
+                              prev.map((item, i) => (i === idx ? e.target.value : item))
+                            )
+                          }
+                          placeholder={
+                            idx === 0 ? '#1 Genre (e.g. Synthpop)' : `#${idx + 1} Genre`
+                          }
+                          className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </fieldset>
                 <div>
                   <label htmlFor="in-minutes" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
                     Total Minutes Listened
@@ -333,7 +470,7 @@ export function IntakePage() {
                 </div>
                 <div>
                   <label htmlFor="in-age" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Listening Age 2.0
+                    Listening Age
                   </label>
                   <input
                     id="in-age"
@@ -348,26 +485,33 @@ export function IntakePage() {
                 </div>
                 <div>
                   <label htmlFor="in-album" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Top Album
+                    Top Album (optional)
                   </label>
                   <input
                     id="in-album"
                     value={topAlbum}
                     onChange={(e) => setTopAlbum(e.target.value)}
+                    placeholder="Album title only"
                     className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
                   />
                 </div>
                 <div>
                   <label htmlFor="in-podcast" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
-                    Top Podcast
+                    Top Podcast (optional)
                   </label>
                   <input
                     id="in-podcast"
                     value={topPodcast}
                     onChange={(e) => setTopPodcast(e.target.value)}
+                    placeholder="Podcast title only"
                     className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
                   />
                 </div>
+                <p className="sm:col-span-2 -mt-2 text-xs text-[#8B9690]">
+                  Top Album and Top Podcast are optional backup stats (used only if needed as
+                  fallback quiz questions). Just the album or podcast title is fine — no artist or
+                  host needed.
+                </p>
               </div>
             </section>
 
@@ -478,6 +622,11 @@ export function IntakePage() {
                     className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
                   />
                 </div>
+                <p className="sm:col-span-2 -mt-2 text-xs text-[#8B9690]">
+                  Found on your #1 Artist&apos;s Top Artist Trading Card in the Top Artists section
+                  of your 2026 Wrapped story (mobile app). Listening Power is the 1–1,000 fandom
+                  score; Global Listener % is your top listener rank/percentile.
+                </p>
                 <div>
                   <label htmlFor="in-twin-loc" className="block text-sm font-medium text-[#B3BDB8] mb-1.5">
                     Audio Twin (Country / City)
@@ -505,17 +654,7 @@ export function IntakePage() {
               </div>
             </section>
 
-            {submitting && wakingUp && (
-              <div
-                role="status"
-                className="flex items-center gap-2.5 rounded-lg border border-[#1ED760]/50 bg-[#14171A] p-4 text-sm text-[#1ED760]"
-              >
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
-                <span>{WAKEUP_NOTICE_TEXT}</span>
-              </div>
-            )}
-
-            {submitError && (
+            {submitError && !confirmOpen && (
               <div
                 role="alert"
                 className="rounded-lg border border-[#E84545] bg-[#14171A] p-4 text-sm text-[#E84545]"
@@ -529,14 +668,117 @@ export function IntakePage() {
               disabled={submitting}
               className="w-full rounded-lg bg-[#1ED760] px-6 py-4 text-base font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-50"
             >
-              {submitting
-                ? wakingUp
-                  ? 'Waking up server...'
-                  : 'Submitting...'
-                : 'Submit My Wrapped 2026 Stats'}
+              Submit My Wrapped 2026 Stats
             </button>
           </form>
         )}
+
+        {confirmOpen &&
+          (() => {
+            const preview = buildPayload();
+            const otherStatCount = countOtherStats(preview);
+            return (
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4 py-6"
+                role="presentation"
+                onClick={() => {
+                  if (!submitting) setConfirmOpen(false);
+                }}
+              >
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="confirm-submit-title"
+                  className="w-full max-w-md rounded-2xl border border-[#3D474F] bg-[#14171A] p-6 space-y-5 shadow-2xl"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="space-y-1.5">
+                    <h2 id="confirm-submit-title" className="text-xl font-extrabold text-[#F5F7F5]">
+                      Ready to submit your Wrapped?
+                    </h2>
+                    <p className="text-sm text-[#B3BDB8]">
+                      Double-check your entries before sending them to the host.
+                    </p>
+                  </div>
+
+                  <dl className="divide-y divide-[#2A3137] rounded-xl border border-[#2A3137] bg-[#0B0D0E] px-4 text-sm">
+                    <div className="flex items-center justify-between gap-4 py-2.5">
+                      <dt className="text-[#8B9690]">Nickname</dt>
+                      <dd className="font-bold text-[#F5F7F5] truncate">{preview.nickname}</dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 py-2.5">
+                      <dt className="text-[#8B9690]">Top Songs</dt>
+                      <dd className="tabular-nums-mono font-semibold text-[#F5F7F5]">
+                        {preview.top_songs.length} / 5
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 py-2.5">
+                      <dt className="text-[#8B9690]">Top Artists</dt>
+                      <dd className="tabular-nums-mono font-semibold text-[#F5F7F5]">
+                        {preview.top_artists.length} / 5
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 py-2.5">
+                      <dt className="text-[#8B9690]">Top Genres</dt>
+                      <dd className="tabular-nums-mono font-semibold text-[#F5F7F5]">
+                        {preview.top_genres.length} / 5
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 py-2.5">
+                      <dt className="text-[#8B9690]">Other stats filled</dt>
+                      <dd className="tabular-nums-mono font-semibold text-[#F5F7F5]">
+                        {otherStatCount}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {submitting && wakingUp && (
+                    <div
+                      role="status"
+                      className="flex items-center gap-2.5 rounded-lg border border-[#1ED760]/50 bg-[#0B0D0E] p-3.5 text-sm text-[#1ED760]"
+                    >
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                      <span>{WAKEUP_NOTICE_TEXT}</span>
+                    </div>
+                  )}
+
+                  {submitError && (
+                    <div
+                      role="alert"
+                      className="rounded-lg border border-[#E84545] bg-[#0B0D0E] p-3.5 text-sm text-[#E84545]"
+                    >
+                      {submitError}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
+                    <button
+                      ref={cancelConfirmBtnRef}
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => setConfirmOpen(false)}
+                      className="rounded-lg border border-[#3D474F] bg-[#1D2226] px-4 py-2.5 text-sm font-semibold text-[#F5F7F5] hover:border-[#F5F7F5] disabled:opacity-50"
+                    >
+                      Go back &amp; edit
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={handleConfirmedSubmit}
+                      className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#1ED760] px-5 py-2.5 text-sm font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-50"
+                    >
+                      {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                      {submitting
+                        ? wakingUp
+                          ? 'Waking up server...'
+                          : 'Submitting...'
+                        : 'Yes, submit my Wrapped'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
       </div>
     </div>
   );

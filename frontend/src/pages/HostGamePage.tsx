@@ -6,7 +6,7 @@ import { AnswerShape, PAD_THEMES } from '../components/AnswerShape';
 import { QrCodeBox } from '../components/QrCodeBox';
 import { SpotifyPlayerDeck } from '../components/SpotifyPlayerDeck';
 import { useSpotifyPlayer } from '../hooks/useSpotifyPlayer';
-import { CATEGORY_LABELS, type LiveGameState } from '../types/models';
+import { CATEGORY_LABELS, type LiveGameState, type LiveTrackPayload } from '../types/models';
 
 export function HostGamePage() {
   const { pin = '' } = useParams();
@@ -14,10 +14,15 @@ export function HostGamePage() {
   const [state, setState] = useState<LiveGameState | null>(null);
   const [wsError, setWsError] = useState('');
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [startCountdown, setStartCountdown] = useState<number | null>(null);
+  const [lastActiveTrack, setLastActiveTrack] = useState<LiveTrackPayload | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const lastPlayedRef = useRef<string>('');
+  const pausedIntroKeyRef = useRef<string>('');
+  const pendingStartRef = useRef<boolean>(false);
 
   const spotify = useSpotifyPlayer();
+  const { status: spotifyStatus, playTrack: spotifyPlayTrack, pause: spotifyPause } = spotify;
 
   useEffect(() => {
     const token = sessionStorage.getItem(`wbv_host_${cleanPin}`);
@@ -36,8 +41,12 @@ export function HostGamePage() {
         setWsError(msg.message);
       }
     };
-    ws.onerror = () => setWsError('Lost WebSocket connection to room.');
+    ws.onerror = () => {
+      pendingStartRef.current = false;
+      setWsError('Lost WebSocket connection to room.');
+    };
     ws.onclose = (ev) => {
+      pendingStartRef.current = false;
       if (ev.code === 4401) {
         setWsError('Invalid or expired host session.');
       }
@@ -49,18 +58,49 @@ export function HostGamePage() {
     wsRef.current?.send(JSON.stringify({ type: 'advance' }));
   }, []);
 
+  const handleAdvance = useCallback(() => {
+    if (!state || state.phase === 'PODIUM') return;
+    if (state.phase === 'QUESTION_INTRO') {
+      if (startCountdown !== null || pendingStartRef.current) return;
+      setStartCountdown(3);
+      return;
+    }
+    sendAdvance();
+  }, [state, startCountdown, sendAdvance]);
+
+  // 3-2-1 countdown before opening voting on QUESTION_INTRO
+  useEffect(() => {
+    if (state?.phase !== 'QUESTION_INTRO') {
+      pendingStartRef.current = false;
+      setStartCountdown(null);
+      return;
+    }
+    if (startCountdown === null) return;
+    const id = window.setTimeout(() => {
+      if (startCountdown <= 1) {
+        pendingStartRef.current = true;
+        setStartCountdown(null);
+        sendAdvance();
+      } else {
+        setStartCountdown((n) => (n !== null ? n - 1 : null));
+      }
+    }, 1000);
+    return () => window.clearTimeout(id);
+  }, [startCountdown, state?.phase, sendAdvance]);
+
   // Keyboard shortcut (Space / ArrowRight) for big-screen presentation remote
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.code === 'Space' || e.code === 'ArrowRight') {
         e.preventDefault();
-        sendAdvance();
+        if (e.repeat) return;
+        handleAdvance();
       }
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [sendAdvance]);
+  }, [handleAdvance]);
 
   // Countdown timer synced to server started_at_ms
   useEffect(() => {
@@ -79,20 +119,33 @@ export function HostGamePage() {
     return () => window.clearInterval(id);
   }, [state?.phase, state?.question]);
 
-  // Auto-cue linked Spotify track when a question goes live
+  // Retain the currently playing track while on LEADERBOARD / PODIUM
+  useEffect(() => {
+    if (!state) return;
+    if (state.phase === 'LOBBY' || state.phase === 'QUESTION_INTRO') {
+      setLastActiveTrack(null);
+    } else if (state.question?.track) {
+      setLastActiveTrack(state.question.track);
+    }
+  }, [state]);
+
+  // Auto-cue linked Spotify track when a question goes live; pause cleanly on the next intro
   useEffect(() => {
     const q = state?.question;
-    if (state?.phase === 'QUESTION_ACTIVE' && q?.track && spotify.status === 'ready') {
+    if (state?.phase === 'QUESTION_ACTIVE' && q?.track && spotifyStatus === 'ready') {
       const key = `${q.id}:${q.track.uri}`;
       if (lastPlayedRef.current !== key) {
         lastPlayedRef.current = key;
-        spotify.playTrack(q.track.uri, q.track.start_ms);
+        spotifyPlayTrack(q.track.uri, q.track.start_ms);
+      }
+    } else if (state?.phase === 'QUESTION_INTRO' && spotifyStatus === 'ready') {
+      const introKey = q ? q.id : String(state.question_index);
+      if (lastPlayedRef.current !== '' && pausedIntroKeyRef.current !== introKey) {
+        pausedIntroKeyRef.current = introKey;
+        spotifyPause();
       }
     }
-    if (state?.phase === 'LEADERBOARD' && spotify.status === 'ready') {
-      spotify.pause();
-    }
-  }, [state?.phase, state?.question, spotify]);
+  }, [state?.phase, state?.question, state?.question_index, spotifyStatus, spotifyPlayTrack, spotifyPause]);
 
   const joinUrl = `${window.location.origin}/join/${cleanPin}`;
 
@@ -129,6 +182,10 @@ export function HostGamePage() {
   }
 
   const q = state.question;
+  const isCountingDown = state.phase === 'QUESTION_INTRO' && startCountdown !== null;
+  const deckTrack =
+    q?.track ??
+    (state.phase === 'LEADERBOARD' || state.phase === 'PODIUM' ? lastActiveTrack : null);
 
   return (
     <div className="flex min-h-screen flex-col bg-[#0B0D0E] text-[#F5F7F5]">
@@ -155,11 +212,12 @@ export function HostGamePage() {
             {state.phase !== 'PODIUM' ? (
               <button
                 type="button"
-                onClick={sendAdvance}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#1ED760] px-5 py-2.5 text-base font-bold text-[#071A0D] hover:bg-[#19C255]"
+                onClick={handleAdvance}
+                disabled={isCountingDown}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#1ED760] px-5 py-2.5 text-base font-bold text-[#071A0D] hover:bg-[#19C255] disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {nextLabel[state.phase]}
-                <ArrowRight className="h-5 w-5" aria-hidden="true" />
+                {isCountingDown ? `Starting in ${startCountdown}...` : nextLabel[state.phase]}
+                {!isCountingDown && <ArrowRight className="h-5 w-5" aria-hidden="true" />}
               </button>
             ) : (
               <Link
@@ -230,9 +288,24 @@ export function HostGamePage() {
             </p>
             <h1 className="text-5xl font-extrabold lg:text-6xl">{q.prompt}</h1>
             {q.subtitle && <p className="text-2xl text-[#B3BDB8]">{q.subtitle}</p>}
-            <p className="pt-4 text-base text-[#8B9690]">
-              Press Space or click &ldquo;Open Voting&rdquo; when everyone is ready.
-            </p>
+            {startCountdown !== null ? (
+              <div
+                role="status"
+                aria-live="assertive"
+                className="mx-auto mt-6 inline-flex flex-col items-center gap-2 rounded-3xl border-2 border-[#1ED760] bg-[#14171A] px-14 py-8"
+              >
+                <span className="text-sm font-bold uppercase tracking-[0.2em] text-[#B3BDB8]">
+                  Get ready!
+                </span>
+                <span className="tabular-nums-mono text-8xl font-extrabold leading-none text-[#1ED760] lg:text-9xl">
+                  {startCountdown}
+                </span>
+              </div>
+            ) : (
+              <p className="pt-4 text-base text-[#8B9690]">
+                Press Space or click &ldquo;Open Voting&rdquo; when everyone is ready.
+              </p>
+            )}
           </div>
         )}
 
@@ -430,7 +503,7 @@ export function HostGamePage() {
       </main>
 
       <SpotifyPlayerDeck
-        track={q?.track ?? null}
+        track={deckTrack}
         sdkStatus={spotify.status}
         sdkMessage={spotify.statusMessage}
         isPaused={spotify.isPaused}
