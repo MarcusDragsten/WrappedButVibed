@@ -40,8 +40,10 @@ def _extract_track(raw: dict[str, Any] | None) -> TrackRef | None:
         return None
     artists = raw.get("artists") or []
     artist_name = ", ".join(a.get("name", "") for a in artists if a.get("name")) or "Unknown Artist"
-    images = (raw.get("album") or {}).get("images") or []
+    album = raw.get("album") or {}
+    images = album.get("images") or []
     image_url = images[0].get("url") if images else None
+    album_name = album.get("name") or None
     external_url = (raw.get("external_urls") or {}).get("spotify")
     return TrackRef(
         uri=raw["uri"],
@@ -50,6 +52,7 @@ def _extract_track(raw: dict[str, Any] | None) -> TrackRef | None:
         album_image_url=image_url,
         start_ms=0,
         external_url=external_url,
+        album_name=album_name,
     )
 
 

@@ -287,13 +287,14 @@ export function SubmissionDetailsPanel({
 
           <div>
             <label htmlFor={`${idPrefix}-album`} className={labelCls}>
-              Top Album
+              Top Album (Album - Artist)
             </label>
             <input
               id={`${idPrefix}-album`}
               maxLength={160}
               value={draft.top_album}
               onChange={(e) => setDraft({ ...draft, top_album: e.target.value })}
+              placeholder="e.g. Hurry Up, We're Dreaming - M83"
               className={inputCls}
             />
           </div>

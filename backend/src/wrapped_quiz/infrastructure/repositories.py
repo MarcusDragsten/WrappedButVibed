@@ -111,6 +111,7 @@ def _question_to_domain(row: QuestionORM) -> Question:
             album_image_url=t.get("album_image_url"),
             start_ms=int(t.get("start_ms", 0)),
             external_url=t.get("external_url"),
+            album_name=t.get("album_name"),
         )
     return Question(
         id=row.id,
@@ -144,6 +145,7 @@ def _track_to_dict(track: TrackRef | None) -> dict | None:
         "album_image_url": track.album_image_url,
         "start_ms": track.start_ms,
         "external_url": track.external_url,
+        "album_name": track.album_name,
     }
 
 

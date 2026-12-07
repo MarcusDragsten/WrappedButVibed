@@ -21,8 +21,10 @@ from wrapped_quiz.domain.ports import QuestionRepository, QuizRepository, Submis
 from wrapped_quiz.domain.quiz_generator import (
     QuizGenerator,
     SongTarget,
+    match_album_track,
     match_artist_track,
     match_track,
+    parse_album_input,
 )
 
 logger = logging.getLogger(__name__)
@@ -295,10 +297,38 @@ class QuizService:
                         if fallback:
                             results = results + fallback
                     cache[key] = results
+                elif kind == "album":
+                    album_title, artist_hint = parse_album_input(raw_query)
+                    safe_album = album_title.replace('"', "").strip()
+                    safe_artist = artist_hint.replace('"', "").strip() if artist_hint else ""
+                    if not safe_album:
+                        cache[key] = []
+                        return
+                    strict_query = (
+                        f'album:"{safe_album}" artist:"{safe_artist}"'
+                        if safe_artist
+                        else f'album:"{safe_album}"'
+                    )
+                    results = await _safe_search(strict_query)
+                    if (
+                        not rate_limited
+                        and match_album_track(raw_query, results) is None
+                    ):
+                        fallback_query = (
+                            f"{safe_album} {safe_artist}" if safe_artist else safe_album
+                        )
+                        fallback = await _safe_search(fallback_query)
+                        if fallback:
+                            results = results + fallback
+                    cache[key] = results
                 else:
                     cache[key] = await _safe_search(raw_query)
 
-        await asyncio.gather(*(_lookup(k, raw) for k, raw in unique_lookups.items()))
+        kind_rank = {"song": 0, "album": 1, "artist": 2}
+        ordered_lookups = sorted(
+            unique_lookups.items(), key=lambda item: kind_rank.get(item[0][0], 3)
+        )
+        await asyncio.gather(*(_lookup(k, raw) for k, raw in ordered_lookups))
 
         used_uris = {q.track.uri for q in questions if q.track is not None}
         mystery_uris = {
@@ -308,7 +338,7 @@ class QuizService:
             and (q.spoiler_shield or q.category == RoundCategory.TOP_SONG_MYSTERY)
         }
 
-        # Match song targets first so artist defaults avoid duplicating mystery songs.
+        # Match song targets first, then album, then artist so mystery songs aren't spoiled.
         for q, target in unmatched:
             if target.kind != "song":
                 continue
@@ -321,6 +351,21 @@ class QuizService:
                     mystery_uris.add(best.uri)
                 if target.masked_subtitle is not None:
                     q.subtitle = target.masked_subtitle
+
+        for q, target in unmatched:
+            if target.kind != "album":
+                continue
+            candidates = cache.get(("album", target.query.strip().lower())) or []
+            best = match_album_track(
+                target.query,
+                candidates,
+                exclude_uris=used_uris,
+                mystery_uris=mystery_uris,
+                allow_excluded_fallback=True,
+            )
+            if best is not None:
+                q.track = best
+                used_uris.add(best.uri)
 
         for q, target in unmatched:
             if target.kind != "artist":

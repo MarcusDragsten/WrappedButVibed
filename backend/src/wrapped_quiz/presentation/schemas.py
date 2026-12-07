@@ -54,6 +54,7 @@ class TrackRefSchema(BaseModel):
     album_image_url: str | None = None
     start_ms: int = Field(default=0, ge=0)
     external_url: str | None = None
+    album_name: str | None = None
 
     def to_domain(self) -> TrackRef:
         return TrackRef(
@@ -63,6 +64,7 @@ class TrackRefSchema(BaseModel):
             album_image_url=self.album_image_url,
             start_ms=self.start_ms,
             external_url=self.external_url,
+            album_name=self.album_name,
         )
 
     @classmethod
@@ -74,6 +76,7 @@ class TrackRefSchema(BaseModel):
             album_image_url=t.album_image_url,
             start_ms=t.start_ms,
             external_url=t.external_url,
+            album_name=t.album_name,
         )
 
 

@@ -80,7 +80,10 @@ async def test_spotify_2026_endpoints_and_search_limit_clamping() -> None:
                                 "uri": "spotify:track:abc",
                                 "name": "Midnight City",
                                 "artists": [{"name": "M83"}],
-                                "album": {"images": [{"url": "https://img.example/a.jpg"}]},
+                                "album": {
+                                    "name": "Hurry Up, We're Dreaming",
+                                    "images": [{"url": "https://img.example/a.jpg"}],
+                                },
                                 "external_urls": {"spotify": "https://open.spotify.com/track/abc"},
                             }
                         }
@@ -127,6 +130,7 @@ async def test_spotify_2026_endpoints_and_search_limit_clamping() -> None:
     items = await client.get_playlist_items("tok", "pl_2026")
     assert len(items) == 1
     assert items[0].name == "Midnight City"
+    assert items[0].album_name == "Hurry Up, We're Dreaming"
     assert any("/v1/playlists/pl_2026/items" in url for _, url in seen_requests)
     assert not any("/tracks" in url for _, url in seen_requests)
 
@@ -462,3 +466,125 @@ async def test_auto_match_skips_spoiling_reverse_mc_and_most_shared_artist_quest
     for q in [*reverse_artist_qs, *shared_artist_qs]:
         assert q.track is None
     assert all("Weeknd" not in q for q in searched)
+
+
+@pytest.mark.asyncio
+async def test_auto_match_album_tracks_strict_fallback_and_priority() -> None:
+    subs = [
+        WrappedSubmission(
+            id="s1",
+            quiz_id="qz1",
+            nickname="Astrid",
+            top_songs=["Midnight City - M83"],
+            top_artists=["M83"],
+            top_album="Hurry Up, We're Dreaming - M83",
+        ),
+        WrappedSubmission(
+            id="s2",
+            quiz_id="qz1",
+            nickname="Henrik",
+            top_songs=["Get Lucky - Daft Punk"],
+            top_artists=["Daft Punk"],
+            top_album="Random Access Memories",
+        ),
+    ]
+    service = _make_service(subs)
+    searched: list[str] = []
+
+    catalog: dict[str, list[TrackRef]] = {
+        "Midnight City - M83": [
+            TrackRef(
+                uri="spotify:track:m83-mc",
+                name="Midnight City",
+                artist="M83",
+                album_name="Hurry Up, We're Dreaming",
+            ),
+        ],
+        "Get Lucky - Daft Punk": [
+            TrackRef(
+                uri="spotify:track:dp-gl",
+                name="Get Lucky",
+                artist="Daft Punk",
+                album_name="Random Access Memories",
+            ),
+        ],
+        'album:"Hurry Up, We\'re Dreaming" artist:"M83"': [
+            TrackRef(
+                uri="spotify:track:m83-mc",
+                name="Midnight City",
+                artist="M83",
+                album_name="Hurry Up, We're Dreaming",
+            ),
+            TrackRef(
+                uri="spotify:track:m83-wait",
+                name="Wait",
+                artist="M83",
+                album_name="Hurry Up, We're Dreaming (Deluxe)",
+            ),
+        ],
+        # Strict album-only search returns empty -> unquoted fallback finds top non-mystery track
+        'album:"Random Access Memories"': [],
+        "Random Access Memories": [
+            TrackRef(
+                uri="spotify:track:dp-gl",
+                name="Get Lucky",
+                artist="Daft Punk",
+                album_name="Random Access Memories",
+            ),
+            TrackRef(
+                uri="spotify:track:dp-ic",
+                name="Instant Crush",
+                artist="Daft Punk, Julian Casablancas",
+                album_name="Random Access Memories (10th Anniversary Edition)",
+            ),
+        ],
+        'artist:"M83"': [
+            TrackRef(uri="spotify:track:m83-mc", name="Midnight City", artist="M83"),
+            TrackRef(uri="spotify:track:m83-wait", name="Wait", artist="M83"),
+            TrackRef(uri="spotify:track:m83-reunion", name="Reunion", artist="M83"),
+        ],
+        'artist:"Daft Punk"': [
+            TrackRef(uri="spotify:track:dp-gl", name="Get Lucky", artist="Daft Punk"),
+            TrackRef(uri="spotify:track:dp-ic", name="Instant Crush", artist="Daft Punk"),
+            TrackRef(uri="spotify:track:dp-om", name="One More Time", artist="Daft Punk"),
+        ],
+    }
+
+    async def fake_search(query: str) -> list[TrackRef]:
+        searched.append(query)
+        return catalog.get(query, [])
+
+    qs = await service.generate_questions(
+        "qz1",
+        "host1",
+        max_questions=10,
+        seed=5,
+        track_searcher=fake_search,
+        question_mix=QuestionMix.ALL_MUSIC,
+    )
+
+    m83_album = next(q for q in qs if "Hurry Up, We're Dreaming" in q.prompt)
+    dp_album = next(q for q in qs if "Random Access Memories" in q.prompt)
+    m83_artist = next(q for q in qs if '"M83"' in q.prompt)
+    dp_artist = next(q for q in qs if '"Daft Punk"' in q.prompt)
+
+    # Album questions pick the album's top non-mystery song
+    assert m83_album.track is not None and m83_album.track.uri == "spotify:track:m83-wait"
+    assert m83_album.spoiler_shield is False
+    assert dp_album.track is not None and dp_album.track.uri == "spotify:track:dp-ic"
+    assert dp_album.spoiler_shield is False
+
+    # Artist questions run after album targets and avoid duplicating either Mystery or Album tracks
+    assert m83_artist.track is not None and m83_artist.track.uri == "spotify:track:m83-reunion"
+    assert dp_artist.track is not None and dp_artist.track.uri == "spotify:track:dp-om"
+
+    assert 'album:"Hurry Up, We\'re Dreaming" artist:"M83"' in searched
+    assert 'album:"Random Access Memories"' in searched
+    assert "Random Access Memories" in searched
+    # Song targets searched before album targets, which are searched before artist targets
+    assert searched.index("Midnight City - M83") < searched.index(
+        'album:"Hurry Up, We\'re Dreaming" artist:"M83"'
+    )
+    assert searched.index('album:"Hurry Up, We\'re Dreaming" artist:"M83"') < searched.index(
+        'artist:"M83"'
+    )

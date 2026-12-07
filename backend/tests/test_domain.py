@@ -16,7 +16,13 @@ from wrapped_quiz.domain.entities import (
     TrackRef,
     WrappedSubmission,
 )
-from wrapped_quiz.domain.quiz_generator import QuizGenerator, _match_artist_track, _match_track
+from wrapped_quiz.domain.quiz_generator import (
+    QuizGenerator,
+    _match_artist_track,
+    _match_track,
+    match_album_track,
+    parse_album_input,
+)
 from wrapped_quiz.domain.scoring import ScoringEngine
 
 
@@ -447,4 +453,208 @@ def test_listening_age_questions_omit_2_0_label() -> None:
     for q in qs:
         for text in (q.prompt, q.subtitle or "", q.reveal_detail or ""):
             assert "2.0" not in text
+
+
+def test_parse_album_input_and_match_album_track() -> None:
+    assert parse_album_input("Hurry Up, We're Dreaming - M83") == (
+        "Hurry Up, We're Dreaming",
+        "M83",
+    )
+    assert parse_album_input("Random Access Memories – Daft Punk") == (
+        "Random Access Memories",
+        "Daft Punk",
+    )
+    assert parse_album_input("Rumours — Fleetwood Mac") == ("Rumours", "Fleetwood Mac")
+    assert parse_album_input("Blonde by Frank Ocean") == ("Blonde", "Frank Ocean")
+    assert parse_album_input("After Hours") == ("After Hours", None)
+
+    wrong_artist = TrackRef(
+        uri="spotify:track:wrong",
+        name="Intro",
+        artist="Other Band",
+        album_name="Hurry Up, We're Dreaming",
+    )
+    mystery_top = TrackRef(
+        uri="spotify:track:m83-mc",
+        name="Midnight City",
+        artist="M83",
+        album_name="Hurry Up, We're Dreaming (Deluxe Edition)",
+    )
+    second_hit = TrackRef(
+        uri="spotify:track:m83-wait",
+        name="Wait",
+        artist="M83",
+        album_name="Hurry Up, We're Dreaming (Remastered 2021)",
+    )
+    third_hit = TrackRef(
+        uri="spotify:track:m83-reunion",
+        name="Reunion",
+        artist="M83",
+        album_name="Hurry Up, We're Dreaming",
+    )
+    tracks = [wrong_artist, mystery_top, second_hit, third_hit]
+
+    # Preserves candidate order (top song first) and filters by artist + deluxe edition
+    assert match_album_track("Hurry Up, We're Dreaming - M83", tracks) == mystery_top
+    # Never picks a mystery_uris track, even with allow_excluded_fallback=True
+    assert (
+        match_album_track(
+            "Hurry Up, We're Dreaming - M83",
+            tracks,
+            exclude_uris={mystery_top.uri, second_hit.uri},
+            mystery_uris={mystery_top.uri},
+        )
+        == third_hit
+    )
+    # Without allow_excluded_fallback, avoids both exclude_uris and mystery_uris
+    assert (
+        match_album_track(
+            "Hurry Up, We're Dreaming - M83",
+            [wrong_artist, mystery_top],
+            exclude_uris={mystery_top.uri},
+            mystery_uris={mystery_top.uri},
+            allow_excluded_fallback=False,
+        )
+        is None
+    )
+    # With allow_excluded_fallback, prefers excluded non-mystery track over mystery track
+    assert (
+        match_album_track(
+            "Hurry Up, We're Dreaming - M83",
+            [wrong_artist, mystery_top, second_hit],
+            exclude_uris={mystery_top.uri, second_hit.uri},
+            mystery_uris={mystery_top.uri},
+            allow_excluded_fallback=True,
+        )
+        == second_hit
+    )
+
+
+def test_top_album_promoted_to_music_pool_and_matches_playlist_without_spoiling() -> None:
+    subs = [
+        WrappedSubmission(
+            id="s1",
+            quiz_id="q1",
+            nickname="Astrid",
+            top_songs=["Midnight City - M83"],
+            top_artists=["M83"],
+            top_album="Hurry Up, We're Dreaming - M83",
+        ),
+        WrappedSubmission(
+            id="s2",
+            quiz_id="q1",
+            nickname="Henrik",
+            top_songs=["Bohemian Rhapsody - Queen"],
+            top_artists=["Queen"],
+            top_album="A Night at the Opera",
+        ),
+    ]
+    tracks = [
+        TrackRef(
+            uri="spotify:track:m83-mc",
+            name="Midnight City",
+            artist="M83",
+            album_name="Hurry Up, We're Dreaming",
+        ),
+        TrackRef(
+            uri="spotify:track:m83-wait",
+            name="Wait",
+            artist="M83",
+            album_name="Hurry Up, We're Dreaming (Deluxe)",
+        ),
+        TrackRef(
+            uri="spotify:track:m83-steve",
+            name="Steve McQueen",
+            artist="M83",
+            album_name="Hurry Up, We're Dreaming",
+        ),
+        TrackRef(
+            uri="spotify:track:q-br",
+            name="Bohemian Rhapsody",
+            artist="Queen",
+            album_name="A Night at the Opera",
+        ),
+        TrackRef(
+            uri="spotify:track:q-love",
+            name="Love Of My Life",
+            artist="Queen",
+            album_name="A Night at the Opera (Deluxe Remastered Version)",
+        ),
+    ]
+
+    qs, targets = QuizGenerator().generate_with_song_targets(
+        "q1",
+        subs,
+        max_questions=10,
+        seed=42,
+        playlist_tracks=tracks,
+        question_mix=QuestionMix.ALL_MUSIC,
+    )
+    album_qs = [q for q in qs if q.prompt.startswith('Whose #1 Album of 2026 was "')]
+    assert len(album_qs) == 2
+    assert all(q.category == RoundCategory.TOP_ARTIST for q in album_qs)
+
+    astrid_album = next(q for q in album_qs if q.subject_nickname == "Astrid")
+    assert astrid_album.prompt == 'Whose #1 Album of 2026 was "Hurry Up, We\'re Dreaming" by M83?'
+    assert astrid_album.subtitle == "Top Album · M83"
+    assert targets[astrid_album.id].kind == "album"
+    # Avoids Mystery Song ("Midnight City"), picks album's next top track ("Wait")
+    assert astrid_album.track is not None and astrid_album.track.uri == "spotify:track:m83-wait"
+    assert astrid_album.spoiler_shield is False
+
+    henrik_album = next(q for q in album_qs if q.subject_nickname == "Henrik")
+    assert henrik_album.prompt == 'Whose #1 Album of 2026 was "A Night at the Opera"?'
+    assert henrik_album.subtitle == "Top Album"
+    assert targets[henrik_album.id].kind == "album"
+    assert henrik_album.track is not None and henrik_album.track.uri == "spotify:track:q-love"
+
+
+def test_three_tier_priority_top1_ahead_of_intro_album_and_top5() -> None:
+    subs = [
+        WrappedSubmission(
+            id=f"s{i}",
+            quiz_id="q1",
+            nickname=f"Member {i}",
+            top_songs=[f"Top1 Song {i}", f"Top2 Song {i}"],
+            intro_track=f"Intro Song {i}",
+            top_artists=[f"Top1 Artist {i}", f"Top2 Artist {i}"],
+            top_album=f"Album {i} - Top1 Artist {i}",
+        )
+        for i in range(4)
+    ]
+
+    # Across all mixes and sizes: tier 0 (#1) > tier 1 (Intro / Top Album) > tier 2 (#2-#5)
+    for mix in (QuestionMix.BALANCED, QuestionMix.MUSIC_HEAVY, QuestionMix.ALL_MUSIC):
+        for size in (6, 8, 12, 16, 20):
+            qs = QuizGenerator().generate("q1", subs, max_questions=size, seed=7, question_mix=mix)
+            song_qs = [q for q in qs if q.category == RoundCategory.TOP_SONG_MYSTERY]
+            artist_qs = [q for q in qs if q.category == RoundCategory.TOP_ARTIST]
+
+            top1_songs = sum(1 for q in song_qs if "#1 Song" in q.prompt)
+            intro_songs = sum(1 for q in song_qs if "Intro Track" in q.prompt)
+            top5_songs = sum(1 for q in song_qs if "Top 5 Songs" in q.prompt)
+            if intro_songs > 0:
+                assert top1_songs == 4
+            if top5_songs > 0:
+                assert top1_songs == 4 and intro_songs == 4
+
+            top1_artists = sum(1 for q in artist_qs if "#1 Artist" in q.prompt)
+            top_albums = sum(1 for q in artist_qs if "#1 Album" in q.prompt)
+            top5_artists = sum(1 for q in artist_qs if "Top 5 Artists" in q.prompt)
+            if top_albums > 0:
+                assert top1_artists == 4
+            if top5_artists > 0:
+                assert top1_artists == 4 and top_albums == 4
+
+    # Full deck (24): draws all 3 tiers across both buckets
+    qs_all = QuizGenerator().generate(
+        "q1", subs, max_questions=24, seed=7, question_mix=QuestionMix.ALL_MUSIC
+    )
+    assert len(qs_all) == 24
+    assert sum(1 for q in qs_all if "#1 Song" in q.prompt) == 4
+    assert sum(1 for q in qs_all if "Intro Track" in q.prompt) == 4
+    assert sum(1 for q in qs_all if "Top 5 Songs" in q.prompt) == 4
+    assert sum(1 for q in qs_all if "#1 Artist" in q.prompt) == 4
+    assert sum(1 for q in qs_all if "#1 Album" in q.prompt) == 4
+    assert sum(1 for q in qs_all if "Top 5 Artists" in q.prompt) == 4
 
