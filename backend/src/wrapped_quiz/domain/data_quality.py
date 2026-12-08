@@ -6,6 +6,10 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Literal
 
+from wrapped_quiz.domain.cross_language import (
+    are_distinct_known_values,
+    match_bilingual_or_alias,
+)
 from wrapped_quiz.domain.entities import TrackRef, WrappedSubmission
 from wrapped_quiz.domain.quiz_generator import (
     _album_matches,
@@ -24,6 +28,10 @@ FUZZY_SCALAR_FIELDS: tuple[str, ...] = (
     "listening_place",
     "audio_twin_location",
     "sound_status",
+    "top_podcast",
+    "year_as_book",
+    "intro_track",
+    "audio_twin_gift_song",
 )
 FUZZY_FIELDS: tuple[str, ...] = FUZZY_LIST_FIELDS + FUZZY_SCALAR_FIELDS
 
@@ -41,7 +49,9 @@ UNIFIABLE_SCALAR_FIELDS: frozenset[str] = frozenset(
     }
 )
 
-_PAIR_FIELDS: frozenset[str] = frozenset({"top_songs", "top_album"})
+_PAIR_FIELDS: frozenset[str] = frozenset(
+    {"top_songs", "top_album", "intro_track", "audio_twin_gift_song"}
+)
 _SONG_FIELDS: frozenset[str] = frozenset({"top_songs", "intro_track", "audio_twin_gift_song"})
 _DIGITS_RE = re.compile(r"\d+")
 
@@ -209,17 +219,39 @@ def find_fuzzy_clusters(submissions: list[WrappedSubmission]) -> list[FuzzyClust
         }
 
         adj: dict[str, set[str]] = defaultdict(set)
+        edge_kinds: dict[tuple[str, str], Literal["cross_language", "near_duplicate"]] = {}
         is_pair_field = field_name in _PAIR_FIELDS
         for i, nk_a in enumerate(norm_keys):
+            rep_a = rep_by_norm[nk_a]
             for nk_b in norm_keys[i + 1 :]:
+                rep_b = rep_by_norm[nk_b]
+                bilingual_kind = match_bilingual_or_alias(
+                    field_name, rep_a, rep_b, is_near_duplicate
+                )
+                if bilingual_kind == "cross_language":
+                    adj[nk_a].add(nk_b)
+                    adj[nk_b].add(nk_a)
+                    edge_kinds[(nk_a, nk_b)] = "cross_language"
+                    edge_kinds[(nk_b, nk_a)] = "cross_language"
+                    continue
+                if bilingual_kind == "alias":
+                    adj[nk_a].add(nk_b)
+                    adj[nk_b].add(nk_a)
+                    edge_kinds[(nk_a, nk_b)] = "near_duplicate"
+                    edge_kinds[(nk_b, nk_a)] = "near_duplicate"
+                    continue
+                if are_distinct_known_values(field_name, rep_a, rep_b, is_near_duplicate):
+                    continue
                 similar = (
-                    _pair_values_similar(rep_by_norm[nk_a], rep_by_norm[nk_b])
+                    _pair_values_similar(rep_a, rep_b)
                     if is_pair_field
                     else is_near_duplicate(nk_a, nk_b)
                 )
                 if similar:
                     adj[nk_a].add(nk_b)
                     adj[nk_b].add(nk_a)
+                    edge_kinds[(nk_a, nk_b)] = "near_duplicate"
+                    edge_kinds[(nk_b, nk_a)] = "near_duplicate"
 
         visited: set[str] = set()
         for nk in norm_keys:
@@ -261,12 +293,25 @@ def find_fuzzy_clusters(submissions: list[WrappedSubmission]) -> list[FuzzyClust
 
             variants.sort(key=_canonical_sort_key)
             suggested = variants[0].value
+            comp_set = set(component)
+            kinds = {
+                edge_kinds[(u, v)]
+                for u in component
+                for v in adj[u]
+                if v in comp_set and (u, v) in edge_kinds
+            }
+            if kinds == {"cross_language"}:
+                reason = "Cross-language match (Norwegian / English)"
+            elif "cross_language" in kinds:
+                reason = "Cross-language match / near-duplicate"
+            else:
+                reason = "Possible typo / near-duplicate"
             clusters.append(
                 FuzzyCluster(
                     field=field_name,
                     suggested_canonical=suggested,
                     variants=variants,
-                    reason="Possible typo / near-duplicate",
+                    reason=reason,
                 )
             )
 

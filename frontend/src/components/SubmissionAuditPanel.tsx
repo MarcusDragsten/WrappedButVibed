@@ -22,6 +22,8 @@ const FIELD_LABELS: Record<string, string> = {
   listening_place: 'Listening Place',
   audio_twin_location: 'Audio Twin Location',
   sound_status: 'Sound Status',
+  top_podcast: 'Top Podcast',
+  year_as_book: 'Your Year as a Book',
   intro_track: 'Intro Song',
   audio_twin_gift_song: 'Gift Song',
 };
@@ -117,7 +119,7 @@ export function SubmissionAuditPanel({
             Data Check &amp; Spotify Verify
           </h3>
           <p className="text-xs text-[#B3BDB8]">
-            Catch typos, near-duplicates, and unmatched music entries before generating questions.
+            Catch typos, cross-language variants, and unmatched music entries before generating questions.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -150,7 +152,7 @@ export function SubmissionAuditPanel({
         </p>
       ) : report ? (
         <>
-          {/* Section 1: Possible Typos & Near-Duplicates */}
+          {/* Section 1: Possible Typos, Near-Duplicates & Cross-Language Matches */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-sm font-bold uppercase tracking-wide text-[#B3BDB8]">
@@ -161,7 +163,9 @@ export function SubmissionAuditPanel({
             {report.fuzzy_clusters.length === 0 ? (
               <div className="flex items-center gap-2 rounded-lg border border-[#1ED760]/40 bg-[#14171A] px-4 py-3 text-sm text-[#1ED760]">
                 <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>No typos or near-duplicates detected across contestant fields.</span>
+                <span>
+                  No typos or near-duplicates detected across contestant fields.
+                </span>
               </div>
             ) : (
               <div className="space-y-3">
@@ -169,6 +173,7 @@ export function SubmissionAuditPanel({
                   const key = clusterKey(cluster);
                   const draftValue = canonicalInputs[key] ?? cluster.suggested_canonical;
                   const isBusy = busyKey === key;
+                  const isCrossLang = cluster.reason.toLowerCase().includes('cross-language');
 
                   return (
                     <div
@@ -179,7 +184,15 @@ export function SubmissionAuditPanel({
                         <span className="rounded bg-[#1D2226] border border-[#3D474F] px-2 py-0.5 text-xs font-semibold text-[#F5B82E]">
                           {FIELD_LABELS[cluster.field] ?? cluster.field}
                         </span>
-                        <span className="text-xs text-[#8B9690]">{cluster.reason}</span>
+                        <span
+                          className={
+                            isCrossLang
+                              ? 'rounded-full border border-[#1ED760]/40 bg-[#1ED760]/10 px-2 py-0.5 text-xs font-semibold text-[#1ED760]'
+                              : 'text-xs text-[#8B9690]'
+                          }
+                        >
+                          {cluster.reason}
+                        </span>
                       </div>
 
                       <div className="flex flex-wrap gap-2">
