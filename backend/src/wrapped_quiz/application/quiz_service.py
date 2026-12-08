@@ -26,6 +26,7 @@ from wrapped_quiz.domain.quiz_generator import (
     match_track,
     parse_album_input,
 )
+from wrapped_quiz.domain.team_wrapped import TeamWrappedStats, compute_team_wrapped
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +154,13 @@ class QuizService:
     async def list_submissions(self, quiz_id: str, host_id: str) -> list[WrappedSubmission]:
         await self.get_quiz_for_host(quiz_id, host_id)
         return await self._submissions.list_by_quiz(quiz_id)
+
+    async def get_team_wrapped(
+        self, quiz_id: str, host_id: str
+    ) -> tuple[Quiz, TeamWrappedStats]:
+        quiz = await self.get_quiz_for_host(quiz_id, host_id)
+        subs = await self._submissions.list_by_quiz(quiz_id)
+        return quiz, compute_team_wrapped(subs)
 
     async def import_submissions(
         self, quiz_id: str, host_id: str, items: list[WrappedSubmission]

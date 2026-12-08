@@ -8,6 +8,7 @@ import type {
   SpotifyPlaylist,
   Submission,
   SubmissionUpdate,
+  TeamWrappedData,
   TrackRef,
 } from '../types/models';
 
@@ -143,6 +144,8 @@ export const api = {
 
   listSubmissions: (quizId: string) =>
     request<Submission[]>(`/api/quizzes/${quizId}/submissions`),
+  getTeamWrapped: (quizId: string) =>
+    request<TeamWrappedData>(`/api/quizzes/${quizId}/team-wrapped`),
   updateSubmission: (quizId: string, subId: string, payload: SubmissionUpdate) =>
     request<Submission>(`/api/quizzes/${quizId}/submissions/${subId}`, {
       method: 'PATCH',

@@ -281,6 +281,7 @@ class GameRoom:
         payload: dict[str, Any] = {
             "type": "state",
             "pin": self.pin,
+            "quiz_id": self.quiz.id,
             "quiz_title": self.quiz.title,
             "phase": self.phase.value,
             "question_index": self.current_index,

@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import {
+  computePaddedDomain,
+  formatCompactNumber,
+  layoutDonutSegments,
+  layoutExplorerScatter,
+  layoutListeningAgePoints,
+  scaleLinear,
+} from '../src/utils/teamWrappedCharts.ts';
+
+test('computePaddedDomain and scaleLinear never produce NaN on sparse or identical values', () => {
+  const same = computePaddedDomain([30, 30]);
+  assert.ok(same.max > same.min);
+  const mid = scaleLinear(30, same, 0, 100);
+  assert.ok(Number.isFinite(mid) && mid > 0 && mid < 100);
+
+  const zeros = computePaddedDomain([0, 0]);
+  assert.ok(zeros.max > zeros.min);
+  assert.ok(Number.isFinite(scaleLinear(0, zeros, 0, 100)));
+
+  const degenerate = scaleLinear(10, { min: 5, max: 5 }, 0, 100);
+  assert.equal(degenerate, 50);
+});
+
+test('layoutListeningAgePoints staggers overlapping ages to prevent label collisions', () => {
+  const { points, maxStack } = layoutListeningAgePoints(
+    [
+      { nickname: 'Astrid', listening_age: 29 },
+      { nickname: 'Henrik', listening_age: 29 },
+      { nickname: 'Nora', listening_age: 29 },
+      { nickname: 'Soren', listening_age: 54 },
+    ],
+    40,
+    480,
+    50
+  );
+  assert.equal(points.length, 4);
+  assert.equal(maxStack, 2);
+  assert.deepEqual(
+    points.slice(0, 3).map((p) => p.stackIndex),
+    [0, 1, 2]
+  );
+  assert.ok(points.every((p) => Number.isFinite(p.x)));
+});
+
+test('layoutExplorerScatter maps coordinates and flips label alignment near right edge', () => {
+  const layout = layoutExplorerScatter(
+    [
+      {
+        nickname: 'LeftPlayer',
+        minutes: 10000,
+        count: 100,
+        ratio_min_per_item: 100,
+        quadrant: 'Casual Tuner',
+      },
+      {
+        nickname: 'RightPlayer',
+        minutes: 60000,
+        count: 2500,
+        ratio_min_per_item: 24,
+        quadrant: 'Heavy Explorer',
+      },
+    ],
+    1300,
+    35000,
+    60,
+    600,
+    30,
+    340
+  );
+
+  assert.equal(layout.points[0].labelAlign, 'start');
+  assert.equal(layout.points[1].labelAlign, 'end');
+  assert.ok(layout.medianX !== null && Number.isFinite(layout.medianX));
+  assert.ok(layout.medianY !== null && Number.isFinite(layout.medianY));
+  assert.ok(layout.points[1].y < layout.points[0].y); // higher minutes -> higher up (smaller SVG y)
+});
+
+test('layoutDonutSegments sums to full circumference and handles empty input', () => {
+  const empty = layoutDonutSegments([], 60);
+  assert.equal(empty.segments.length, 0);
+
+  const { circumference, segments } = layoutDonutSegments(
+    [
+      { status: 'Single', count: 3, pct: 75, nicknames: ['A', 'B', 'C'] },
+      { status: 'Married', count: 1, pct: 25, nicknames: ['D'] },
+    ],
+    60
+  );
+  assert.equal(segments.length, 2);
+  const sum = segments.reduce((acc, s) => acc + s.dashLength, 0);
+  assert.ok(Math.abs(sum - circumference) < 1e-6);
+  assert.equal(formatCompactNumber(1500), '1.5k');
+  assert.equal(formatCompactNumber(42000), '42k');
+});
+
+test('Team Wrapped route and entry buttons are wired in App, HostGamePage, and QuizStudioPage', () => {
+  const appSrc = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const hostGameSrc = readFileSync(new URL('../src/pages/HostGamePage.tsx', import.meta.url), 'utf8');
+  const studioSrc = readFileSync(new URL('../src/pages/QuizStudioPage.tsx', import.meta.url), 'utf8');
+
+  assert.match(appSrc, /path="\/host\/quizzes\/:quizId\/wrapped"/);
+  assert.match(hostGameSrc, /Open Team Wrapped 2026/);
+  assert.match(hostGameSrc, /\/host\/quizzes\/\$\{state\.quiz_id\}\/wrapped/);
+  assert.match(studioSrc, /Team Wrapped/);
+  assert.match(studioSrc, /\/host\/quizzes\/\$\{quiz\.id\}\/wrapped/);
+});

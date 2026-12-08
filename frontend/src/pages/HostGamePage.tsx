@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowRight, Disc3, Trophy, Users } from 'lucide-react';
+import { ArrowRight, Disc3, Sparkles, Trophy, Users } from 'lucide-react';
 import { wsUrl } from '../api/client';
 import { AnswerShape, PAD_THEMES } from '../components/AnswerShape';
 import { QrCodeBox } from '../components/QrCodeBox';
@@ -498,6 +498,19 @@ export function HostGamePage() {
                 );
               })}
             </div>
+
+            {state.quiz_id && (
+              <div className="pt-2">
+                <Link
+                  to={`/host/quizzes/${state.quiz_id}/wrapped`}
+                  className="inline-flex items-center gap-2.5 rounded-xl bg-[#1ED760] px-7 py-4 text-lg font-extrabold text-[#071A0D] shadow-[0_0_28px_rgba(30,215,96,0.28)] hover:bg-[#19C255]"
+                >
+                  <Sparkles className="h-5 w-5" aria-hidden="true" />
+                  Open Team Wrapped 2026
+                  <ArrowRight className="h-5 w-5" aria-hidden="true" />
+                </Link>
+              </div>
+            )}
           </div>
         )}
       </main>
