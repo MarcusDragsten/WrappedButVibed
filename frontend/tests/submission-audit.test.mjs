@@ -21,4 +21,6 @@ test('SubmissionAuditPanel exposes fuzzy unify, Spotify verify filters, and 1-cl
   assert.match(src, /Use Spotify spelling/);
   assert.match(src, /Edit submission/);
   assert.match(src, /No typos or near-duplicates detected/);
+  assert.match(src, /top_podcast:\s*'Top Podcast'/);
+  assert.match(src, /year_as_book:\s*'Your Year as a Book'/);
 });

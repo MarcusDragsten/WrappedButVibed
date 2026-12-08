@@ -396,3 +396,269 @@ def test_audit_and_unify_http_endpoints(tmp_path: Path) -> None:
 
         audit_after = client.post(f"/api/quizzes/{quiz_id}/submissions/audit", json={}).json()
         assert audit_after["fuzzy_clusters"] == []
+
+
+def test_listening_places_live_dataset_matches_only_true_bilingual_pairs() -> None:
+    places = [
+        "Bakpå en scooter kl. 00.51",
+        "The back of a scooter at 12:51am",
+        "Last videobutikk på jorden",
+        "The last video store on earth",
+        "Et åpent jorde uten dekning",
+        "En båt mellom noen øyer",
+        "En fest på takterrassen",
+        "En konsert med bass som rister i marg og bein",
+        "En T-baneplattform ved midnatt",
+        "Et dansegulv med herlig kaos",
+        "Et gatemarked etter mørkets frembrudd",
+        "Et loft med noe ukjent som bevegde seg rett bak deg",
+        "Passasjersetet",
+    ]
+    subs = [
+        WrappedSubmission(id=f"s{i}", quiz_id="q1", nickname=f"P{i}", listening_place=place)
+        for i, place in enumerate(places)
+    ]
+
+    clusters = find_fuzzy_clusters(subs)
+    assert len(clusters) == 2
+
+    grouped = [{v.value for v in c.variants} for c in clusters]
+    assert {"Bakpå en scooter kl. 00.51", "The back of a scooter at 12:51am"} in grouped
+    assert {"Last videobutikk på jorden", "The last video store on earth"} in grouped
+    assert all(c.reason == "Cross-language match (Norwegian / English)" for c in clusters)
+
+
+def test_listening_places_all_curated_bilingual_pairs_and_mixed_reason() -> None:
+    pairs = [
+        ("Et åpent jorde uten dekning", "An open field with no service"),
+        ("En båt mellom noen øyer", "A boat between some islands"),
+        ("En fest på takterrassen", "A rooftop party"),
+        (
+            "En konsert med bass som rister i marg og bein",
+            "A concert with bass you can feel in your bones",
+        ),
+        ("En T-baneplattform ved midnatt", "A subway platform at midnight"),
+        ("Et dansegulv med herlig kaos", "A dance floor in glorious chaos"),
+        ("Et gatemarked etter mørkets frembrudd", "A street market after dark"),
+        (
+            "Et loft med noe ukjent som bevegde seg rett bak deg",
+            "An attic where something moved right behind you",
+        ),
+        ("Passasjersetet", "The passenger seat"),
+    ]
+    subs: list[WrappedSubmission] = []
+    for idx, (no_val, en_val) in enumerate(pairs):
+        subs.append(
+            WrappedSubmission(
+                id=f"no{idx}", quiz_id="q1", nickname=f"N{idx}", listening_place=no_val
+            )
+        )
+        subs.append(
+            WrappedSubmission(
+                id=f"en{idx}", quiz_id="q1", nickname=f"E{idx}", listening_place=en_val
+            )
+        )
+
+    clusters = find_fuzzy_clusters(subs)
+    assert len(clusters) == len(pairs)
+    grouped = [{v.value for v in c.variants} for c in clusters]
+    for no_val, en_val in pairs:
+        assert {no_val, en_val} in grouped
+
+    # Mixing a cross-language pair with a same-language variant labels the cluster accordingly.
+    mixed_subs = [
+        WrappedSubmission(
+            id="m1", quiz_id="q1", nickname="A", listening_place="The last video store on earth"
+        ),
+        WrappedSubmission(
+            id="m2", quiz_id="q1", nickname="B", listening_place="Siste videobutikk på jorden"
+        ),
+        WrappedSubmission(
+            id="m3", quiz_id="q1", nickname="C", listening_place="Last videobutikk på jorden"
+        ),
+    ]
+    mixed_clusters = find_fuzzy_clusters(mixed_subs)
+    assert len(mixed_clusters) == 1
+    assert mixed_clusters[0].reason == "Cross-language match / near-duplicate"
+
+
+def test_sound_status_bilingual_matching() -> None:
+    pairs = [
+        ("Single", "Singel"),
+        ("Married", "Gift"),
+        ("Love Triangle", "Trekantdrama"),
+        ("Open Relationship", "Åpent forhold"),
+        ("Long-Distance Relationship", "Avstandsforhold"),
+        ("It's Complicated", "Det er komplisert"),
+    ]
+    subs: list[WrappedSubmission] = []
+    for idx, (en_val, no_val) in enumerate(pairs):
+        subs.append(
+            WrappedSubmission(id=f"e{idx}", quiz_id="q1", nickname=f"E{idx}", sound_status=en_val)
+        )
+        subs.append(
+            WrappedSubmission(id=f"n{idx}", quiz_id="q1", nickname=f"N{idx}", sound_status=no_val)
+        )
+
+    clusters = find_fuzzy_clusters(subs)
+    assert len(clusters) == len(pairs)
+    grouped = [{v.value for v in c.variants} for c in clusters]
+    for en_val, no_val in pairs:
+        assert {en_val, no_val} in grouped
+    assert all(c.reason == "Cross-language match (Norwegian / English)" for c in clusters)
+
+
+def test_top_genres_bilingual_matching_without_cross_genre_collapse() -> None:
+    subs = [
+        WrappedSubmission(
+            id="s1",
+            quiz_id="q1",
+            nickname="Alice",
+            top_genres=["Norsk pop", "Norsk rap", "Klassisk", "Filmmusikk", "Norsk jazz"],
+        ),
+        WrappedSubmission(
+            id="s2",
+            quiz_id="q1",
+            nickname="Bob",
+            top_genres=[
+                "Norwegian Pop",
+                "Norwegian Rap",
+                "Classical",
+                "Soundtrack",
+                "Norwegian Jazz",
+            ],
+        ),
+    ]
+
+    clusters = find_fuzzy_clusters(subs)
+    assert len(clusters) == 5
+    grouped = [{v.value for v in c.variants} for c in clusters]
+    assert {"Norsk pop", "Norwegian Pop"} in grouped
+    assert {"Norsk rap", "Norwegian Rap"} in grouped
+    assert {"Klassisk", "Classical"} in grouped
+    assert {"Filmmusikk", "Soundtrack"} in grouped
+    assert {"Norsk jazz", "Norwegian Jazz"} in grouped
+    assert all(c.reason == "Cross-language match (Norwegian / English)" for c in clusters)
+
+
+def test_audio_twin_location_bilingual_matching_and_false_positive_guards() -> None:
+    locations = [
+        "København, Danmark",
+        "Copenhagen, Denmark",
+        "Reykjavik, Island",
+        "Reykjavik, Iceland",
+        "Tyskland",
+        "Germany",
+        "Oslo, Norge",
+        "Bergen, Norway",
+        "Moss, Norway",
+        "Voss, Norway",
+        "Norway",
+    ]
+    subs = [
+        WrappedSubmission(id=f"s{i}", quiz_id="q1", nickname=f"U{i}", audio_twin_location=loc)
+        for i, loc in enumerate(locations, start=1)
+    ]
+
+    clusters = find_fuzzy_clusters(subs)
+    assert len(clusters) == 3
+    grouped = [{v.value for v in c.variants} for c in clusters]
+    assert {"København, Danmark", "Copenhagen, Denmark"} in grouped
+    assert {"Reykjavik, Island", "Reykjavik, Iceland"} in grouped
+    assert {"Tyskland", "Germany"} in grouped
+    assert all(c.reason == "Cross-language match (Norwegian / English)" for c in clusters)
+
+
+def test_layer_b_unseen_bilingual_fallback_and_new_free_text_fields() -> None:
+    subs = [
+        WrappedSubmission(
+            id="s1",
+            quiz_id="q1",
+            nickname="Alice",
+            listening_place="En nattbuss kl. 02.15",
+            year_as_book="Sommeren ved sjøen",
+            top_podcast="Joe Rogan Experience",
+            intro_track="Midnight City - M83",
+            audio_twin_gift_song="Cruel Summer - Taylor Swift",
+        ),
+        WrappedSubmission(
+            id="s2",
+            quiz_id="q1",
+            nickname="Bob",
+            listening_place="A night bus at 2:15am",
+            year_as_book="The Summer by the Sea",
+            top_podcast="Joe Rogan Expereince",
+            intro_track="Midnght City - M83",
+            audio_twin_gift_song="Blank Space - Taylor Swift",
+        ),
+        WrappedSubmission(
+            id="s3",
+            quiz_id="q1",
+            nickname="Cara",
+            listening_place="A night bus at 11:30pm",
+        ),
+    ]
+
+    clusters = find_fuzzy_clusters(subs)
+    by_field = {c.field: c for c in clusters}
+    assert set(by_field.keys()) == {"listening_place", "year_as_book", "top_podcast", "intro_track"}
+
+    # Different clock time (11:30pm) did NOT merge with 02.15 / 2:15am.
+    assert {v.value for v in by_field["listening_place"].variants} == {
+        "En nattbuss kl. 02.15",
+        "A night bus at 2:15am",
+    }
+    assert by_field["listening_place"].reason == "Cross-language match (Norwegian / English)"
+
+    assert {v.value for v in by_field["year_as_book"].variants} == {
+        "Sommeren ved sjøen",
+        "The Summer by the Sea",
+    }
+    assert by_field["year_as_book"].reason == "Cross-language match (Norwegian / English)"
+
+    assert by_field["top_podcast"].reason == "Possible typo / near-duplicate"
+    assert by_field["intro_track"].reason == "Possible typo / near-duplicate"
+    # audio_twin_gift_song has two different Taylor Swift songs -> NOT clustered.
+    assert "audio_twin_gift_song" not in by_field
+
+
+@pytest.mark.asyncio
+async def test_unify_cross_language_cluster_end_to_end() -> None:
+    subs = [
+        WrappedSubmission(
+            id="s1",
+            quiz_id="q1",
+            nickname="Alice",
+            listening_place="Bakpå en scooter kl. 00.51",
+        ),
+        WrappedSubmission(
+            id="s2",
+            quiz_id="q1",
+            nickname="Bob",
+            listening_place="The back of a scooter at 12:51am",
+        ),
+    ]
+    service = QuizService(
+        _InMemoryQuizRepo(_make_quiz()),  # type: ignore[arg-type]
+        _InMemorySubmissionRepo(subs),  # type: ignore[arg-type]
+        _DummyQuestionRepo(),  # type: ignore[arg-type]
+    )
+
+    before = await service.audit_submissions("q1", "h1")
+    assert len(before.fuzzy_clusters) == 1
+    cluster = before.fuzzy_clusters[0]
+    assert cluster.reason == "Cross-language match (Norwegian / English)"
+
+    updated_count, refreshed = await service.unify_submission_values(
+        "q1",
+        "h1",
+        field=cluster.field,
+        from_values=[v.value for v in cluster.variants],
+        to_value="The back of a scooter at 12:51am",
+    )
+    assert updated_count == 1
+    assert all(s.listening_place == "The back of a scooter at 12:51am" for s in refreshed)
+
+    after = await service.audit_submissions("q1", "h1")
+    assert after.fuzzy_clusters == []
+
