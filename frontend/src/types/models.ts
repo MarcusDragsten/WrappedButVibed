@@ -214,6 +214,65 @@ export const SOUND_STATUS_CHOICES = [
 
 export type SubmissionUpdate = Partial<Omit<Submission, 'id' | 'quiz_id' | 'submitted_at'>>;
 
+export interface FuzzyVariant {
+  value: string;
+  count: number;
+  submission_ids: string[];
+  nicknames: string[];
+}
+
+export interface FuzzyCluster {
+  field: string;
+  suggested_canonical: string;
+  variants: FuzzyVariant[];
+  reason: string;
+}
+
+export interface FormatHint {
+  submission_id: string;
+  nickname: string;
+  field: string;
+  item_index?: number | null;
+  raw_value: string;
+  hint: string;
+}
+
+export type SpotifyCheckStatus = 'matched' | 'spelling_diff' | 'unmatched';
+
+export interface SpotifyCheckItem {
+  submission_id: string;
+  nickname: string;
+  field: string;
+  item_index?: number | null;
+  raw_value: string;
+  status: SpotifyCheckStatus;
+  matched_track?: TrackRef | null;
+  suggested_value?: string | null;
+}
+
+export interface SubmissionAuditReport {
+  spotify_connected: boolean;
+  rate_limited: boolean;
+  fuzzy_clusters: FuzzyCluster[];
+  format_hints: FormatHint[];
+  spotify_checks: SpotifyCheckItem[];
+  matched_count: number;
+  spelling_diff_count: number;
+  unmatched_count: number;
+}
+
+export interface UnifySubmissionsPayload {
+  field: string;
+  from_values: string[];
+  to_value: string;
+  submission_ids?: string[] | null;
+}
+
+export interface UnifySubmissionsResponse {
+  updated_count: number;
+  submissions: Submission[];
+}
+
 export const CATEGORY_LABELS: Record<RoundCategory, string> = {
   top_song_mystery: 'Mystery Song & Intro',
   top_artist: 'Top Artist Card',

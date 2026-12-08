@@ -8,6 +8,16 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Protocol
 
+from wrapped_quiz.domain.data_quality import (
+    UNIFIABLE_LIST_FIELDS,
+    UNIFIABLE_SCALAR_FIELDS,
+    SpotifyCheckItem,
+    SubmissionAuditReport,
+    evaluate_spotify_match,
+    find_format_hints,
+    find_fuzzy_clusters,
+    match_spotify_candidate,
+)
 from wrapped_quiz.domain.entities import (
     Question,
     QuestionMix,
@@ -218,6 +228,140 @@ class QuizService:
         await self.get_quiz_for_host(quiz_id, host_id)
         return await self._submissions.delete_by_quiz(quiz_id)
 
+    async def audit_submissions(
+        self,
+        quiz_id: str,
+        host_id: str,
+        *,
+        track_searcher: TrackSearcher | None = None,
+        verify_spotify: bool = False,
+        spotify_connected: bool | None = None,
+    ) -> SubmissionAuditReport:
+        await self.get_quiz_for_host(quiz_id, host_id)
+        submissions = await self._submissions.list_by_quiz(quiz_id)
+        fuzzy_clusters = find_fuzzy_clusters(submissions)
+        format_hints = find_format_hints(submissions)
+
+        is_connected = (
+            spotify_connected if spotify_connected is not None else track_searcher is not None
+        )
+        rate_limited = False
+        spotify_checks: list[SpotifyCheckItem] = []
+
+        if verify_spotify and track_searcher is not None and submissions:
+            check_targets: list[tuple[WrappedSubmission, str, str, int | None, str]] = []
+            unique_lookups: dict[tuple[str, str], str] = {}
+
+            for sub in submissions:
+                raw_targets: list[tuple[str, str, int | None, str | None]] = [
+                    ("song", "top_songs", 0, sub.top_songs[0] if sub.top_songs else None),
+                    ("song", "intro_track", None, sub.intro_track),
+                    ("album", "top_album", None, sub.top_album),
+                    ("artist", "top_artists", 0, sub.top_artists[0] if sub.top_artists else None),
+                    ("song", "audio_twin_gift_song", None, sub.audio_twin_gift_song),
+                ]
+                for kind, field_name, idx, raw_val in raw_targets:
+                    if raw_val and raw_val.strip():
+                        cleaned = raw_val.strip()
+                        check_targets.append((sub, kind, field_name, idx, cleaned))
+                        unique_lookups.setdefault((kind, cleaned.lower()), cleaned)
+
+            if unique_lookups:
+                cache, rate_limited = await self._run_track_lookups(unique_lookups, track_searcher)
+                for sub, kind, field_name, idx, cleaned in check_targets:
+                    candidates = cache.get((kind, cleaned.lower())) or []
+                    matched = match_spotify_candidate(field_name, cleaned, candidates)
+                    spotify_checks.append(
+                        evaluate_spotify_match(
+                            submission_id=sub.id,
+                            nickname=sub.nickname,
+                            field=field_name,
+                            item_index=idx,
+                            raw_value=cleaned,
+                            matched_track=matched,
+                        )
+                    )
+
+        matched_count = sum(1 for c in spotify_checks if c.status == "matched")
+        spelling_diff_count = sum(1 for c in spotify_checks if c.status == "spelling_diff")
+        unmatched_count = sum(1 for c in spotify_checks if c.status == "unmatched")
+
+        return SubmissionAuditReport(
+            spotify_connected=is_connected,
+            rate_limited=rate_limited,
+            fuzzy_clusters=fuzzy_clusters,
+            format_hints=format_hints,
+            spotify_checks=spotify_checks,
+            matched_count=matched_count,
+            spelling_diff_count=spelling_diff_count,
+            unmatched_count=unmatched_count,
+        )
+
+    async def unify_submission_values(
+        self,
+        quiz_id: str,
+        host_id: str,
+        *,
+        field: str,
+        from_values: list[str],
+        to_value: str,
+        submission_ids: list[str] | None = None,
+    ) -> tuple[int, list[WrappedSubmission]]:
+        await self.get_quiz_for_host(quiz_id, host_id)
+        is_list = field in UNIFIABLE_LIST_FIELDS
+        is_scalar = field in UNIFIABLE_SCALAR_FIELDS
+        if not is_list and not is_scalar:
+            raise ValueError(f"Unsupported field for unify: {field}")
+
+        replacement = to_value.strip()
+        if not replacement:
+            raise ValueError("Replacement value cannot be empty.")
+
+        from_set = {v.strip() for v in from_values if isinstance(v, str) and v.strip()}
+        if not from_set:
+            raise ValueError("Provide at least one value to replace.")
+
+        allowed_ids = set(submission_ids) if submission_ids is not None else None
+        submissions = await self._submissions.list_by_quiz(quiz_id)
+        updated_count = 0
+
+        for sub in submissions:
+            if allowed_ids is not None and sub.id not in allowed_ids:
+                continue
+
+            if is_list:
+                current_list: list[str] = list(getattr(sub, field, []) or [])
+                new_list: list[str] = []
+                seen_lower: set[str] = set()
+                changed = False
+                for item in current_list:
+                    mapped = replacement if item.strip() in from_set else item
+                    if mapped != item:
+                        changed = True
+                    dedupe_key = mapped.strip().lower()
+                    if dedupe_key not in seen_lower:
+                        seen_lower.add(dedupe_key)
+                        new_list.append(mapped)
+                    else:
+                        changed = True
+                if not changed:
+                    continue
+                updated = replace(sub, **{field: new_list})
+            else:
+                current_val = getattr(sub, field, None)
+                if not isinstance(current_val, str) or current_val.strip() not in from_set:
+                    continue
+                if current_val.strip() == replacement and current_val == replacement:
+                    continue
+                updated = replace(sub, **{field: replacement})
+
+            updated.validate()
+            await self._submissions.update(updated)
+            updated_count += 1
+
+        refreshed = await self._submissions.list_by_quiz(quiz_id)
+        return updated_count, refreshed
+
     async def list_questions(self, quiz_id: str, host_id: str) -> list[Question]:
         await self.get_quiz_for_host(quiz_id, host_id)
         return await self._questions.list_by_quiz(quiz_id)
@@ -257,25 +401,11 @@ class QuizService:
             await self._questions.create(q)
         return await self._questions.list_by_quiz(quiz_id)
 
-    async def _auto_match_tracks(
+    async def _run_track_lookups(
         self,
-        questions: list[Question],
-        song_targets: dict[str, SongTarget],
+        unique_lookups: dict[tuple[str, str], str],
         track_searcher: TrackSearcher,
-    ) -> None:
-        unmatched = [
-            (q, song_targets[q.id])
-            for q in questions
-            if q.track is None and q.id in song_targets and song_targets[q.id].query.strip()
-        ]
-        if not unmatched:
-            return
-
-        unique_lookups: dict[tuple[str, str], str] = {}
-        for _, target in unmatched:
-            raw = target.query.strip()
-            unique_lookups.setdefault((target.kind, raw.lower()), raw)
-
+    ) -> tuple[dict[tuple[str, str], list[TrackRef]], bool]:
         sem = asyncio.Semaphore(4)
         cache: dict[tuple[str, str], list[TrackRef]] = {}
         rate_limited = False
@@ -301,10 +431,7 @@ class QuizService:
                         cache[key] = []
                         return
                     results = await _safe_search(f'artist:"{safe_artist}"')
-                    if (
-                        not rate_limited
-                        and match_artist_track(raw_query, results) is None
-                    ):
+                    if not rate_limited and match_artist_track(raw_query, results) is None:
                         fallback = await _safe_search(safe_artist)
                         if fallback:
                             results = results + fallback
@@ -322,10 +449,7 @@ class QuizService:
                         else f'album:"{safe_album}"'
                     )
                     results = await _safe_search(strict_query)
-                    if (
-                        not rate_limited
-                        and match_album_track(raw_query, results) is None
-                    ):
+                    if not rate_limited and match_album_track(raw_query, results) is None:
                         fallback_query = (
                             f"{safe_album} {safe_artist}" if safe_artist else safe_album
                         )
@@ -341,6 +465,28 @@ class QuizService:
             unique_lookups.items(), key=lambda item: kind_rank.get(item[0][0], 3)
         )
         await asyncio.gather(*(_lookup(k, raw) for k, raw in ordered_lookups))
+        return cache, rate_limited
+
+    async def _auto_match_tracks(
+        self,
+        questions: list[Question],
+        song_targets: dict[str, SongTarget],
+        track_searcher: TrackSearcher,
+    ) -> None:
+        unmatched = [
+            (q, song_targets[q.id])
+            for q in questions
+            if q.track is None and q.id in song_targets and song_targets[q.id].query.strip()
+        ]
+        if not unmatched:
+            return
+
+        unique_lookups: dict[tuple[str, str], str] = {}
+        for _, target in unmatched:
+            raw = target.query.strip()
+            unique_lookups.setdefault((target.kind, raw.lower()), raw)
+
+        cache, _ = await self._run_track_lookups(unique_lookups, track_searcher)
 
         used_uris = {q.track.uri for q in questions if q.track is not None}
         mystery_uris = {
