@@ -7,6 +7,15 @@ import { QrCodeBox } from '../components/QrCodeBox';
 import { SpotifyPlayerDeck } from '../components/SpotifyPlayerDeck';
 import { useSpotifyPlayer } from '../hooks/useSpotifyPlayer';
 import { CATEGORY_LABELS, type LiveGameState, type LiveTrackPayload } from '../types/models';
+import {
+  getIntroCountdownButtonLabel,
+  getIntroCountdownDisplay,
+  INTRO_COUNTDOWN_START,
+  isIntroAdvanceBlocked,
+  isIntroCountdownActive,
+  shouldScheduleIntroCountdownTimer,
+  stepIntroCountdown,
+} from '../utils/hostCountdown';
 
 export function HostGamePage() {
   const { pin = '' } = useParams();
@@ -24,6 +33,11 @@ export function HostGamePage() {
   const spotify = useSpotifyPlayer();
   const { status: spotifyStatus, playTrack: spotifyPlayTrack, pause: spotifyPause } = spotify;
 
+  const resetStartCountdown = useCallback(() => {
+    pendingStartRef.current = false;
+    setStartCountdown(null);
+  }, []);
+
   useEffect(() => {
     const token = sessionStorage.getItem(`wbv_host_${cleanPin}`);
     if (!token) {
@@ -38,55 +52,68 @@ export function HostGamePage() {
       if (msg.type === 'state') {
         setState(msg as LiveGameState);
       } else if (msg.type === 'error') {
+        resetStartCountdown();
         setWsError(msg.message);
       }
     };
     ws.onerror = () => {
-      pendingStartRef.current = false;
+      resetStartCountdown();
       setWsError('Lost WebSocket connection to room.');
     };
     ws.onclose = (ev) => {
-      pendingStartRef.current = false;
+      resetStartCountdown();
       if (ev.code === 4401) {
         setWsError('Invalid or expired host session.');
       }
     };
     return () => ws.close();
-  }, [cleanPin]);
+  }, [cleanPin, resetStartCountdown]);
 
-  const sendAdvance = useCallback(() => {
-    wsRef.current?.send(JSON.stringify({ type: 'advance' }));
-  }, []);
+  const sendAdvance = useCallback((): boolean => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      resetStartCountdown();
+      return false;
+    }
+    ws.send(JSON.stringify({ type: 'advance' }));
+    return true;
+  }, [resetStartCountdown]);
 
   const handleAdvance = useCallback(() => {
     if (!state || state.phase === 'PODIUM') return;
     if (state.phase === 'QUESTION_INTRO') {
-      if (startCountdown !== null || pendingStartRef.current) return;
-      setStartCountdown(3);
+      if (isIntroAdvanceBlocked(state.phase, startCountdown, pendingStartRef.current)) return;
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        resetStartCountdown();
+        return;
+      }
+      setStartCountdown(INTRO_COUNTDOWN_START);
       return;
     }
     sendAdvance();
-  }, [state, startCountdown, sendAdvance]);
+  }, [state, startCountdown, sendAdvance, resetStartCountdown]);
 
   // 3-2-1 countdown before opening voting on QUESTION_INTRO
   useEffect(() => {
     if (state?.phase !== 'QUESTION_INTRO') {
-      pendingStartRef.current = false;
-      setStartCountdown(null);
+      resetStartCountdown();
       return;
     }
-    if (startCountdown === null) return;
+    if (!shouldScheduleIntroCountdownTimer(state.phase, startCountdown)) return;
     const id = window.setTimeout(() => {
-      if (startCountdown <= 1) {
-        pendingStartRef.current = true;
-        setStartCountdown(null);
-        sendAdvance();
+      const step = stepIntroCountdown(startCountdown);
+      if (step.shouldAdvance) {
+        if (pendingStartRef.current) return;
+        if (sendAdvance()) {
+          pendingStartRef.current = true;
+          setStartCountdown(step.nextCountdown);
+        }
       } else {
-        setStartCountdown((n) => (n !== null ? n - 1 : null));
+        setStartCountdown(step.nextCountdown);
       }
     }, 1000);
     return () => window.clearTimeout(id);
-  }, [startCountdown, state?.phase, sendAdvance]);
+  }, [startCountdown, state?.phase, sendAdvance, resetStartCountdown]);
 
   // Keyboard shortcut (Space / ArrowRight) for big-screen presentation remote
   useEffect(() => {
@@ -182,7 +209,7 @@ export function HostGamePage() {
   }
 
   const q = state.question;
-  const isCountingDown = state.phase === 'QUESTION_INTRO' && startCountdown !== null;
+  const isCountingDown = isIntroCountdownActive(state.phase, startCountdown);
   const deckTrack =
     q?.track ??
     (state.phase === 'LEADERBOARD' || state.phase === 'PODIUM' ? lastActiveTrack : null);
@@ -216,7 +243,9 @@ export function HostGamePage() {
                 disabled={isCountingDown}
                 className="inline-flex items-center gap-2 rounded-lg bg-[#1ED760] px-5 py-2.5 text-base font-bold text-[#071A0D] hover:bg-[#19C255] disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {isCountingDown ? `Starting in ${startCountdown}...` : nextLabel[state.phase]}
+                {isCountingDown && startCountdown !== null
+                  ? getIntroCountdownButtonLabel(startCountdown)
+                  : nextLabel[state.phase]}
                 {!isCountingDown && <ArrowRight className="h-5 w-5" aria-hidden="true" />}
               </button>
             ) : (
@@ -292,13 +321,13 @@ export function HostGamePage() {
               <div
                 role="status"
                 aria-live="assertive"
-                className="mx-auto mt-6 inline-flex flex-col items-center gap-2 rounded-3xl border-2 border-[#1ED760] bg-[#14171A] px-14 py-8"
+                className="mx-auto mt-6 inline-flex min-w-[18rem] flex-col items-center gap-2 rounded-3xl border-2 border-[#1ED760] bg-[#14171A] px-14 py-8 lg:min-w-[22rem]"
               >
                 <span className="text-sm font-bold uppercase tracking-[0.2em] text-[#B3BDB8]">
                   Get ready!
                 </span>
                 <span className="tabular-nums-mono text-8xl font-extrabold leading-none text-[#1ED760] lg:text-9xl">
-                  {startCountdown}
+                  {getIntroCountdownDisplay(startCountdown)}
                 </span>
               </div>
             ) : (
