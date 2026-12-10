@@ -6,6 +6,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wrapped_quiz.domain.entities import (
+    ProfileClue,
+    ProfileDossier,
     Question,
     QuestionKind,
     Quiz,
@@ -108,6 +110,53 @@ def _sub_to_dict(sub: WrappedSubmission) -> dict:
     }
 
 
+def _extra_to_domain(extra: dict | None) -> tuple[int, ProfileDossier | None]:
+    if not extra:
+        return 1, None
+    multiplier = int(extra.get("points_multiplier", 1) or 1)
+    raw_dossier = extra.get("profile_dossier")
+    dossier: ProfileDossier | None = None
+    if isinstance(raw_dossier, dict):
+        clues = [
+            ProfileClue(
+                label=str(c["label"]),
+                value=str(c["value"]),
+                stage=int(c["stage"]),
+            )
+            for c in (raw_dossier.get("clues") or [])
+            if isinstance(c, dict) and "label" in c and "value" in c and "stage" in c
+        ]
+        dossier = ProfileDossier(
+            clues=clues,
+            top_artist=raw_dossier.get("top_artist"),
+            top_song=raw_dossier.get("top_song"),
+            minutes_listened=raw_dossier.get("minutes_listened"),
+            avatar_initial=raw_dossier.get("avatar_initial"),
+        )
+    return multiplier, dossier
+
+
+def _extra_from_domain(q: Question) -> dict | None:
+    if q.points_multiplier == 1 and q.profile_dossier is None:
+        return None
+    dossier_dict: dict | None = None
+    if q.profile_dossier is not None:
+        d = q.profile_dossier
+        dossier_dict = {
+            "clues": [
+                {"label": c.label, "value": c.value, "stage": c.stage} for c in d.clues
+            ],
+            "top_artist": d.top_artist,
+            "top_song": d.top_song,
+            "minutes_listened": d.minutes_listened,
+            "avatar_initial": d.avatar_initial,
+        }
+    return {
+        "points_multiplier": q.points_multiplier,
+        "profile_dossier": dossier_dict,
+    }
+
+
 def _question_to_domain(row: QuestionORM) -> Question:
     track: TrackRef | None = None
     if row.track_json:
@@ -121,6 +170,7 @@ def _question_to_domain(row: QuestionORM) -> Question:
             external_url=t.get("external_url"),
             album_name=t.get("album_name"),
         )
+    points_multiplier, profile_dossier = _extra_to_domain(row.extra_json)
     return Question(
         id=row.id,
         quiz_id=row.quiz_id,
@@ -140,6 +190,8 @@ def _question_to_domain(row: QuestionORM) -> Question:
         track=track,
         timer_seconds=row.timer_seconds,
         subject_nickname=row.subject_nickname,
+        points_multiplier=points_multiplier,
+        profile_dossier=profile_dossier,
     )
 
 
@@ -177,6 +229,7 @@ def _question_to_orm(q: Question) -> QuestionORM:
         track_json=_track_to_dict(q.track),
         timer_seconds=q.timer_seconds,
         subject_nickname=q.subject_nickname,
+        extra_json=_extra_from_domain(q),
     )
 
 
@@ -347,6 +400,7 @@ class SqlQuestionRepository:
         row.track_json = _track_to_dict(question.track)
         row.timer_seconds = question.timer_seconds
         row.subject_nickname = question.subject_nickname
+        row.extra_json = _extra_from_domain(question)
         await self._s.commit()
         return question
 

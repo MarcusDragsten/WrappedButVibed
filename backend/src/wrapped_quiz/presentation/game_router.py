@@ -112,6 +112,13 @@ async def host_ws(
                     await websocket.send_json({"type": "error", "message": str(exc)})
                     continue
                 await hub.broadcast_state(room)
+            elif msg_type == "reveal_next_clue":
+                try:
+                    room.reveal_next_clue()
+                except ValueError as exc:
+                    await websocket.send_json({"type": "error", "message": str(exc)})
+                    continue
+                await hub.broadcast_state(room)
             elif msg_type == "end_game":
                 games.close_room(room.pin)
                 await websocket.send_json({"type": "closed"})

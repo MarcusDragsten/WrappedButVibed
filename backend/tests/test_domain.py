@@ -193,8 +193,10 @@ def test_quiz_generator_covers_all_25_team_members() -> None:
         assert len(questions) == count
         covered = {q.subject_nickname for q in questions if q.subject_nickname}
         assert covered == all_nicks
-        assert len({q.category for q in questions}) == 5
+        assert len({q.category for q in questions}) == 6
         assert [q.position for q in questions] == list(range(count))
+        assert all(q.category == RoundCategory.MYSTERY_PROFILE for q in questions[-5:])
+        assert all(q.points_multiplier == 2 for q in questions[-5:])
         for q in questions:
             q.validate()
 
@@ -281,11 +283,13 @@ def test_question_mix_ratios_and_full_member_coverage() -> None:
         qs = QuizGenerator().generate("q1", subs, max_questions=20, seed=11, question_mix=mix)
         assert len(qs) == 20
         assert {q.subject_nickname for q in qs if q.subject_nickname} == all_nicks
+        # Last 5 questions are finale 2x Mystery Profile Boss Rounds; remaining 15 follow the mix
+        assert all(q.category == RoundCategory.MYSTERY_PROFILE for q in qs[-5:])
         counts_by_mix[mix] = sum(1 for q in qs if q.category in music_cats)
 
-    assert counts_by_mix[QuestionMix.BALANCED] == 8
-    assert counts_by_mix[QuestionMix.MUSIC_HEAVY] >= 13
-    assert counts_by_mix[QuestionMix.ALL_MUSIC] >= 17
+    assert counts_by_mix[QuestionMix.BALANCED] == 6
+    assert counts_by_mix[QuestionMix.MUSIC_HEAVY] >= 10
+    assert counts_by_mix[QuestionMix.ALL_MUSIC] >= 13
     assert (
         counts_by_mix[QuestionMix.BALANCED]
         < counts_by_mix[QuestionMix.MUSIC_HEAVY]

@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Crown,
   Disc3,
   Music,
   Play,
@@ -87,6 +88,7 @@ function isSongPlaybackQuestion(
   q: Pick<Question, 'category' | 'spoiler_shield' | 'prompt' | 'subtitle'>
 ): boolean {
   if (q.spoiler_shield) return true;
+  if (q.category === 'mystery_profile') return true;
   if (isTopAlbumQuestion(q)) return true;
   if (q.category === 'top_song_mystery' && q.subtitle !== 'Pick the right #1 track') {
     return true;
@@ -519,6 +521,8 @@ export function QuizStudioPage() {
       track: null,
       timer_seconds: null,
       subject_nickname: null,
+      points_multiplier: 1,
+      profile_dossier: null,
     });
   }
 
@@ -541,6 +545,8 @@ export function QuizStudioPage() {
       track: q.track ?? null,
       timer_seconds: q.timer_seconds ?? null,
       subject_nickname: q.subject_nickname ?? null,
+      points_multiplier: q.points_multiplier ?? 1,
+      profile_dossier: q.profile_dossier ?? null,
     });
   }
 
@@ -1394,6 +1400,27 @@ export function QuizStudioPage() {
                       />
                       Enable Spoiler Shield (mask track title/artist/art until reveal)
                     </label>
+                    <label className="inline-flex items-center gap-2 text-sm text-[#F5B82E]">
+                      <input
+                        type="checkbox"
+                        checked={(draft.points_multiplier ?? 1) >= 2}
+                        onChange={(e) =>
+                          setDraft({ ...draft, points_multiplier: e.target.checked ? 2 : 1 })
+                        }
+                        className="h-4 w-4 accent-[#F5B82E]"
+                      />
+                      2× Boss Round Points (doubles base &amp; speed bonus points)
+                    </label>
+                    {draft.profile_dossier && (
+                      <div className="rounded-lg bg-[#0B0D0E] px-3 py-2 text-xs text-[#B3BDB8]">
+                        <span className="font-semibold text-[#F5B82E]">
+                          Mystery Profile clues preserved ({draft.profile_dossier.clues.length}):
+                        </span>{' '}
+                        {draft.profile_dossier.clues
+                          .map((c) => `S${c.stage} ${c.label}: ${c.value}`)
+                          .join(' · ')}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1443,6 +1470,12 @@ export function QuizStudioPage() {
                           <span className="rounded bg-[#1D2226] px-2 py-0.5 text-[#B3BDB8]">
                             {CATEGORY_LABELS[q.category]}
                           </span>
+                          {(q.points_multiplier ?? 1) > 1 && (
+                            <span className="inline-flex items-center gap-1 rounded bg-[#F5B82E] px-2 py-0.5 font-extrabold text-[#1A1202]">
+                              <Crown className="h-3 w-3" aria-hidden="true" />
+                              {q.points_multiplier}× Boss
+                            </span>
+                          )}
                           {q.spoiler_shield && (
                             <span className="inline-flex items-center gap-1 rounded bg-[#1D2226] px-2 py-0.5 text-[#F5B82E]">
                               <Shield className="h-3 w-3" aria-hidden="true" />
@@ -1468,6 +1501,14 @@ export function QuizStudioPage() {
                           )}
                         </div>
                         <p className="text-base font-bold text-[#F5F7F5]">{q.prompt}</p>
+                        {q.profile_dossier && q.profile_dossier.clues.length > 0 && (
+                          <p className="text-xs text-[#B3BDB8]">
+                            <span className="font-semibold text-[#F5B82E]">Clues:</span>{' '}
+                            {q.profile_dossier.clues
+                              .map((c) => `S${c.stage} ${c.label}: ${c.value}`)
+                              .join(' · ')}
+                          </p>
+                        )}
                         {expectedSong && (
                           <p className="text-xs text-[#F5B82E]">
                             Expected song:{' '}

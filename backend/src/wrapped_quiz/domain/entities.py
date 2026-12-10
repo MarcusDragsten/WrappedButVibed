@@ -11,6 +11,7 @@ class RoundCategory(StrEnum):
     MINUTES_AND_AGE = "minutes_and_age"
     VIBE_CARDS = "vibe_cards"
     SUPERLATIVES_GENRES = "superlatives_genres"
+    MYSTERY_PROFILE = "mystery_profile"
 
 
 class QuestionMix(StrEnum):
@@ -76,6 +77,26 @@ class TrackRef:
     def __post_init__(self) -> None:
         if self.start_ms < 0:
             raise ValueError("start_ms must be >= 0")
+
+
+@dataclass(frozen=True)
+class ProfileClue:
+    label: str
+    value: str
+    stage: int
+
+    def __post_init__(self) -> None:
+        if self.stage not in (1, 2, 3):
+            raise ValueError("ProfileClue stage must be 1, 2, or 3")
+
+
+@dataclass(frozen=True)
+class ProfileDossier:
+    clues: list[ProfileClue] = field(default_factory=list)
+    top_artist: str | None = None
+    top_song: str | None = None
+    minutes_listened: int | None = None
+    avatar_initial: str | None = None
 
 
 @dataclass
@@ -181,6 +202,8 @@ class Question:
     track: TrackRef | None = None
     timer_seconds: int | None = None
     subject_nickname: str | None = None
+    points_multiplier: int = 1
+    profile_dossier: ProfileDossier | None = None
 
     def validate(self) -> None:
         self.prompt = self.prompt.strip()
@@ -197,6 +220,8 @@ class Question:
             raise ValueError("Numeric guess questions require correct_numeric_value.")
         if self.timer_seconds is not None and not 5 <= self.timer_seconds <= 120:
             raise ValueError("timer_seconds must be between 5 and 120.")
+        if not 1 <= self.points_multiplier <= 5:
+            raise ValueError("points_multiplier must be between 1 and 5.")
 
 
 @dataclass

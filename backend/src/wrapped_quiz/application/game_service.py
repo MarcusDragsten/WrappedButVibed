@@ -48,6 +48,23 @@ def _serialize_track(question: Question, *, revealed: bool) -> dict[str, Any] | 
     }
 
 
+def _serialize_profile_dossier(question: Question, *, revealed: bool) -> dict[str, Any] | None:
+    dossier = question.profile_dossier
+    if dossier is None:
+        return None
+    data: dict[str, Any] = {
+        "clues": [
+            {"label": c.label, "value": c.value, "stage": c.stage} for c in dossier.clues
+        ],
+        "minutes_listened": dossier.minutes_listened,
+    }
+    if revealed:
+        data["top_artist"] = dossier.top_artist
+        data["top_song"] = dossier.top_song
+        data["avatar_initial"] = dossier.avatar_initial
+    return data
+
+
 @dataclass
 class GameRoom:
     pin: str
@@ -58,6 +75,7 @@ class GameRoom:
     current_index: int = -1
     question_started_monotonic: float | None = None
     question_started_epoch_ms: int | None = None
+    manual_clue_stage: int = 1
     players: dict[str, PlayerState] = field(default_factory=dict)
     answers_by_question: dict[str, dict[str, PlayerAnswer]] = field(default_factory=dict)
 
@@ -142,7 +160,18 @@ class GameRoom:
         self.phase = GamePhase.QUESTION_ACTIVE
         self.question_started_monotonic = time.monotonic()
         self.question_started_epoch_ms = int(time.time() * 1000)
+        self.manual_clue_stage = 1
         self.answers_by_question.setdefault(q.id, {})
+
+    def reveal_next_clue(self) -> int:
+        if self.phase != GamePhase.QUESTION_ACTIVE:
+            raise ValueError("Clues can only be revealed during an active question.")
+        q = self.current_question
+        if q is None or q.profile_dossier is None:
+            raise ValueError("Current question has no progressive clues.")
+        if self.manual_clue_stage < 3:
+            self.manual_clue_stage += 1
+        return self.manual_clue_stage
 
     def submit_answer(
         self,
@@ -245,6 +274,13 @@ class GameRoom:
                 "numeric_min": q.numeric_min,
                 "numeric_max": q.numeric_max,
                 "spoiler_shield": q.spoiler_shield,
+                "points_multiplier": q.points_multiplier,
+                "profile_dossier": _serialize_profile_dossier(q, revealed=revealed),
+                "unlocked_clue_stage": (
+                    (3 if revealed else self.manual_clue_stage)
+                    if q.profile_dossier is not None
+                    else None
+                ),
                 "timer_enabled": self.quiz.scoring.timer_enabled,
                 "timer_seconds": timer_sec,
                 "started_at_ms": self.question_started_epoch_ms,

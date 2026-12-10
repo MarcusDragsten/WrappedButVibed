@@ -635,7 +635,7 @@ class QuizService:
             for q in questions
             if q.track is not None
             and not (q.id in song_targets and song_targets[q.id].is_background)
-            and q.category == RoundCategory.TOP_SONG_MYSTERY
+            and q.category in (RoundCategory.TOP_SONG_MYSTERY, RoundCategory.MYSTERY_PROFILE)
         }
 
         # Pass 1: match main music questions (song -> album -> artist) first.
@@ -643,7 +643,13 @@ class QuizService:
             if target.kind != "song":
                 continue
             candidates = cache.get(("song", target.query.strip().lower())) or []
-            best = match_track(target.query, candidates, fallback_top_result=True)
+            available = [c for c in candidates if c.uri not in used_uris]
+            pool = (
+                available
+                if (q.category == RoundCategory.MYSTERY_PROFILE and available)
+                else candidates
+            )
+            best = match_track(target.query, pool, fallback_top_result=True)
             if best is not None:
                 apply_matched_track(q, target, best)
                 used_uris.add(best.uri)
@@ -678,6 +684,8 @@ class QuizService:
             if best is not None:
                 apply_matched_track(q, target, best)
                 used_uris.add(best.uri)
+                if q.category == RoundCategory.MYSTERY_PROFILE:
+                    mystery_uris.add(best.uri)
 
         # Pass 2: match non-spoiler background soundtracks with remaining time budget.
         remaining = deadline - time.monotonic()

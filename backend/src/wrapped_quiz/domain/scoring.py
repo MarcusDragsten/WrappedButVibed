@@ -34,6 +34,7 @@ class ScoringEngine:
     ) -> tuple[bool, int]:
         timer_sec = question.timer_seconds or config.default_timer_seconds
         clamped_elapsed = max(0, elapsed_ms)
+        multiplier = max(1, question.points_multiplier)
 
         if question.kind == QuestionKind.MULTIPLE_CHOICE:
             if option_index is None or option_index != question.correct_option_index:
@@ -42,7 +43,7 @@ class ScoringEngine:
             if config.speed_bonus_enabled and config.timer_enabled and timer_sec > 0:
                 ratio = max(0.0, 1.0 - (clamped_elapsed / (timer_sec * 1000.0)))
                 points += round(config.max_speed_bonus * ratio)
-            return True, points
+            return True, points * multiplier
 
         # NUMERIC_GUESS closest-guess scoring
         if numeric_value is None or question.correct_numeric_value is None:
@@ -62,11 +63,11 @@ class ScoringEngine:
             if config.speed_bonus_enabled and config.timer_enabled and timer_sec > 0:
                 ratio = max(0.0, 1.0 - (clamped_elapsed / (timer_sec * 1000.0)))
                 points += round(config.max_speed_bonus * 0.5 * ratio)
-            return True, max(1, points)
+            return True, max(1, points) * multiplier
 
         # Within 1x..2x tolerance: partial credit, counted as close guess
         far_ratio = 1.0 - ((rel_error - tol) / tol)
-        points = round(config.base_points * 0.30 * max(0.0, far_ratio))
+        points = round(config.base_points * 0.30 * max(0.0, far_ratio)) * multiplier
         return points > 0, points
 
     @staticmethod
@@ -89,7 +90,7 @@ class ScoringEngine:
 
         truth = question.correct_numeric_value
         min_diff = min(abs((a.numeric_value or 0.0) - truth) for a in valid)
-        closest_bonus = round(config.base_points * 0.15)
+        closest_bonus = round(config.base_points * 0.15) * max(1, question.points_multiplier)
         for ans in valid:
             if abs((ans.numeric_value or 0.0) - truth) == min_diff:
                 ans.points_awarded += closest_bonus

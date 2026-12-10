@@ -3,7 +3,22 @@ export type RoundCategory =
   | 'top_artist'
   | 'minutes_and_age'
   | 'vibe_cards'
-  | 'superlatives_genres';
+  | 'superlatives_genres'
+  | 'mystery_profile';
+
+export interface ProfileClue {
+  label: string;
+  value: string;
+  stage: 1 | 2 | 3;
+}
+
+export interface ProfileDossier {
+  clues: ProfileClue[];
+  top_artist?: string | null;
+  top_song?: string | null;
+  minutes_listened?: number | null;
+  avatar_initial?: string | null;
+}
 
 export type QuestionMix = 'music_heavy' | 'all_music' | 'balanced';
 
@@ -98,6 +113,8 @@ export interface Question {
   track?: TrackRef | null;
   timer_seconds?: number | null;
   subject_nickname?: string | null;
+  points_multiplier?: number;
+  profile_dossier?: ProfileDossier | null;
 }
 
 export interface AuthState {
@@ -151,6 +168,9 @@ export interface LiveQuestionPayload {
   numeric_min?: number | null;
   numeric_max?: number | null;
   spoiler_shield: boolean;
+  points_multiplier?: number;
+  profile_dossier?: ProfileDossier | null;
+  unlocked_clue_stage?: number | null;
   timer_enabled: boolean;
   timer_seconds: number;
   started_at_ms: number | null;
@@ -279,6 +299,7 @@ export const CATEGORY_LABELS: Record<RoundCategory, string> = {
   minutes_and_age: 'Minutes & Listening Age',
   vibe_cards: '2026 Vibe Card',
   superlatives_genres: 'Group Superlative',
+  mystery_profile: 'Mystery Profile · 2× Boss',
 };
 
 export type ExplorerArchetype =
