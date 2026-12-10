@@ -35,6 +35,7 @@ from wrapped_quiz.domain.quiz_generator import (
     QuizGenerator,
     SongTarget,
     album_match_rank,
+    apply_matched_track,
     match_album_track,
     match_artist_track,
     match_track,
@@ -520,6 +521,8 @@ class QuizService:
         questions: list[Question],
         song_targets: dict[str, SongTarget],
         track_searcher: TrackSearcher,
+        *,
+        deadline_seconds: float = 20.0,
     ) -> None:
         unmatched = [
             (q, song_targets[q.id])
@@ -529,36 +532,45 @@ class QuizService:
         if not unmatched:
             return
 
-        unique_lookups: dict[tuple[str, str], str] = {}
-        for _, target in unmatched:
-            raw = target.query.strip()
-            unique_lookups.setdefault((target.kind, raw.lower()), raw)
+        main_unmatched = [(q, t) for q, t in unmatched if not t.is_background]
+        bg_unmatched = [(q, t) for q, t in unmatched if t.is_background]
+        deadline = time.monotonic() + deadline_seconds
 
-        cache, _ = await self._run_track_lookups(unique_lookups, track_searcher)
+        cache: dict[tuple[str, str], list[TrackRef]] = {}
+        rate_limited = False
+
+        if main_unmatched:
+            main_lookups: dict[tuple[str, str], str] = {}
+            for _, target in main_unmatched:
+                raw = target.query.strip()
+                main_lookups.setdefault((target.kind, raw.lower()), raw)
+            cache, rate_limited = await self._run_track_lookups(
+                main_lookups,
+                track_searcher,
+                deadline_seconds=max(0.1, deadline - time.monotonic()),
+            )
 
         used_uris = {q.track.uri for q in questions if q.track is not None}
         mystery_uris = {
             q.track.uri
             for q in questions
             if q.track is not None
-            and (q.spoiler_shield or q.category == RoundCategory.TOP_SONG_MYSTERY)
+            and not (q.id in song_targets and song_targets[q.id].is_background)
+            and q.category == RoundCategory.TOP_SONG_MYSTERY
         }
 
-        # Match song targets first, then album, then artist so mystery songs aren't spoiled.
-        for q, target in unmatched:
+        # Pass 1: match main music questions (song -> album -> artist) first.
+        for q, target in main_unmatched:
             if target.kind != "song":
                 continue
             candidates = cache.get(("song", target.query.strip().lower())) or []
             best = match_track(target.query, candidates, fallback_top_result=True)
             if best is not None:
-                q.track = best
+                apply_matched_track(q, target, best)
                 used_uris.add(best.uri)
-                if q.spoiler_shield or q.category == RoundCategory.TOP_SONG_MYSTERY:
-                    mystery_uris.add(best.uri)
-                if target.masked_subtitle is not None:
-                    q.subtitle = target.masked_subtitle
+                mystery_uris.add(best.uri)
 
-        for q, target in unmatched:
+        for q, target in main_unmatched:
             if target.kind != "album":
                 continue
             candidates = cache.get(("album", target.query.strip().lower())) or []
@@ -570,10 +582,10 @@ class QuizService:
                 allow_excluded_fallback=True,
             )
             if best is not None:
-                q.track = best
+                apply_matched_track(q, target, best)
                 used_uris.add(best.uri)
 
-        for q, target in unmatched:
+        for q, target in main_unmatched:
             if target.kind != "artist":
                 continue
             candidates = cache.get(("artist", target.query.strip().lower())) or []
@@ -585,7 +597,46 @@ class QuizService:
                 allow_excluded_fallback=True,
             )
             if best is not None:
-                q.track = best
+                apply_matched_track(q, target, best)
+                used_uris.add(best.uri)
+
+        # Pass 2: match non-spoiler background soundtracks with remaining time budget.
+        remaining = deadline - time.monotonic()
+        if not bg_unmatched or rate_limited or remaining <= 0.25:
+            return
+
+        bg_lookups: dict[tuple[str, str], str] = {}
+        for _, target in bg_unmatched:
+            raw = target.query.strip()
+            key = (target.kind, raw.lower())
+            if key not in cache:
+                bg_lookups.setdefault(key, raw)
+
+        if bg_lookups:
+            bg_cache, _ = await self._run_track_lookups(
+                bg_lookups,
+                track_searcher,
+                deadline_seconds=remaining,
+            )
+            cache.update(bg_cache)
+
+        for q, target in bg_unmatched:
+            forbidden = used_uris | mystery_uris
+            candidates = cache.get((target.kind, target.query.strip().lower())) or []
+            best: TrackRef | None = None
+            if target.kind == "song":
+                avail = [c for c in candidates if c.uri not in forbidden]
+                best = match_track(target.query, avail, fallback_top_result=True)
+            elif target.kind == "artist":
+                best = match_artist_track(
+                    target.query,
+                    candidates,
+                    exclude_uris=forbidden,
+                    mystery_uris=mystery_uris,
+                    allow_excluded_fallback=False,
+                )
+            if best is not None and best.uri not in forbidden:
+                apply_matched_track(q, target, best)
                 used_uris.add(best.uri)
 
     async def add_question(self, quiz_id: str, host_id: str, question: Question) -> Question:

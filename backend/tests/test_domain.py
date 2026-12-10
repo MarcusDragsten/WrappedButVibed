@@ -363,12 +363,18 @@ def test_playlist_matching_attaches_unused_artist_track_without_spoiling_mystery
     )
     m83_song_q = next(q for q in qs if q.reveal_detail and "Midnight City" in q.reveal_detail)
     m83_artist_q = next(
-        q for q in qs if q.category == RoundCategory.TOP_ARTIST and '"M83"' in q.prompt
+        q
+        for q in qs
+        if q.category == RoundCategory.TOP_ARTIST
+        and q.reveal_detail
+        and "#1 Artist: M83" in q.reveal_detail
     )
     assert m83_song_q.track == m83_mystery
     assert m83_song_q.spoiler_shield is True
     assert m83_artist_q.track == m83_other
-    assert m83_artist_q.spoiler_shield is False
+    assert m83_artist_q.spoiler_shield is True
+    assert m83_artist_q.prompt == "Listen closely — whose #1 Artist of 2026 is playing?"
+    assert m83_artist_q.subtitle == "Artist & track masked until reveal."
 
 
 def test_scoring_multiple_choice_speed_bonus_and_toggle() -> None:
@@ -648,23 +654,24 @@ def test_top_album_promoted_to_music_pool_and_matches_playlist_without_spoiling(
         playlist_tracks=tracks,
         question_mix=QuestionMix.ALL_MUSIC,
     )
-    album_qs = [q for q in qs if q.prompt.startswith('Whose #1 Album of 2026 was "')]
+    album_qs = [q for q in qs if q.reveal_detail and "Top Album:" in q.reveal_detail]
     assert len(album_qs) == 2
     assert all(q.category == RoundCategory.TOP_ARTIST for q in album_qs)
 
     astrid_album = next(q for q in album_qs if q.subject_nickname == "Astrid")
-    assert astrid_album.prompt == 'Whose #1 Album of 2026 was "Hurry Up, We\'re Dreaming" by M83?'
-    assert astrid_album.subtitle == "Top Album · M83"
+    assert astrid_album.prompt == "Listen closely — this track is from whose #1 Album of 2026?"
+    assert astrid_album.subtitle == "Album & track masked until reveal."
     assert targets[astrid_album.id].kind == "album"
     # Avoids Mystery Song ("Midnight City"), prefers exact album track ("Steve McQueen") over Deluxe
     assert astrid_album.track is not None and astrid_album.track.uri == "spotify:track:m83-steve"
-    assert astrid_album.spoiler_shield is False
+    assert astrid_album.spoiler_shield is True
 
     henrik_album = next(q for q in album_qs if q.subject_nickname == "Henrik")
-    assert henrik_album.prompt == 'Whose #1 Album of 2026 was "A Night at the Opera"?'
-    assert henrik_album.subtitle == "Top Album"
+    assert henrik_album.prompt == "Listen closely — this track is from whose #1 Album of 2026?"
+    assert henrik_album.subtitle == "Album & track masked until reveal."
     assert targets[henrik_album.id].kind == "album"
     assert henrik_album.track is not None and henrik_album.track.uri == "spotify:track:q-love"
+    assert henrik_album.spoiler_shield is True
 
 
 def test_three_tier_priority_top1_ahead_of_intro_album_and_top5() -> None:
