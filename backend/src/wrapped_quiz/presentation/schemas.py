@@ -13,6 +13,8 @@ from wrapped_quiz.domain.data_quality import (
     SubmissionAuditReport,
 )
 from wrapped_quiz.domain.entities import (
+    ProfileClue,
+    ProfileDossier,
     Question,
     QuestionKind,
     QuestionMix,
@@ -230,6 +232,46 @@ class SubmissionResponseSchema(SubmissionCreateSchema):
         )
 
 
+class ProfileClueSchema(BaseModel):
+    label: str = Field(min_length=1, max_length=60)
+    value: str = Field(min_length=1, max_length=160)
+    stage: int = Field(ge=1, le=3)
+
+    def to_domain(self) -> ProfileClue:
+        return ProfileClue(label=self.label, value=self.value, stage=self.stage)
+
+    @classmethod
+    def from_domain(cls, c: ProfileClue) -> ProfileClueSchema:
+        return cls(label=c.label, value=c.value, stage=c.stage)
+
+
+class ProfileDossierSchema(BaseModel):
+    clues: list[ProfileClueSchema] = Field(default_factory=list)
+    top_artist: str | None = None
+    top_song: str | None = None
+    minutes_listened: int | None = None
+    avatar_initial: str | None = None
+
+    def to_domain(self) -> ProfileDossier:
+        return ProfileDossier(
+            clues=[c.to_domain() for c in self.clues],
+            top_artist=self.top_artist,
+            top_song=self.top_song,
+            minutes_listened=self.minutes_listened,
+            avatar_initial=self.avatar_initial,
+        )
+
+    @classmethod
+    def from_domain(cls, d: ProfileDossier) -> ProfileDossierSchema:
+        return cls(
+            clues=[ProfileClueSchema.from_domain(c) for c in d.clues],
+            top_artist=d.top_artist,
+            top_song=d.top_song,
+            minutes_listened=d.minutes_listened,
+            avatar_initial=d.avatar_initial,
+        )
+
+
 class QuestionInputSchema(BaseModel):
     category: RoundCategory = RoundCategory.TOP_SONG_MYSTERY
     kind: QuestionKind = QuestionKind.MULTIPLE_CHOICE
@@ -247,6 +289,8 @@ class QuestionInputSchema(BaseModel):
     timer_seconds: int | None = Field(default=None, ge=5, le=120)
     subject_nickname: str | None = Field(default=None, max_length=60)
     position: int = 0
+    points_multiplier: int = Field(default=1, ge=1, le=5)
+    profile_dossier: ProfileDossierSchema | None = None
 
     def to_domain(self, question_id: str = "", quiz_id: str = "") -> Question:
         return Question(
@@ -268,6 +312,8 @@ class QuestionInputSchema(BaseModel):
             track=self.track.to_domain() if self.track else None,
             timer_seconds=self.timer_seconds,
             subject_nickname=self.subject_nickname,
+            points_multiplier=self.points_multiplier,
+            profile_dossier=self.profile_dossier.to_domain() if self.profile_dossier else None,
         )
 
 
@@ -296,6 +342,12 @@ class QuestionResponseSchema(QuestionInputSchema):
             track=TrackRefSchema.from_domain(q.track) if q.track else None,
             timer_seconds=q.timer_seconds,
             subject_nickname=q.subject_nickname,
+            points_multiplier=q.points_multiplier,
+            profile_dossier=(
+                ProfileDossierSchema.from_domain(q.profile_dossier)
+                if q.profile_dossier
+                else None
+            ),
         )
 
 

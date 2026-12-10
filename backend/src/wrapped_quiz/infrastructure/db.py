@@ -5,12 +5,15 @@ from datetime import UTC, datetime
 from sqlalchemy import (
     JSON,
     Boolean,
+    Connection,
     DateTime,
     Float,
     ForeignKey,
     Integer,
     String,
     Text,
+    inspect,
+    text,
 )
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -100,6 +103,16 @@ class QuestionORM(Base):
     track_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     timer_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     subject_nickname: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    extra_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+def _apply_additive_migrations(sync_conn: Connection) -> None:
+    inspector = inspect(sync_conn)
+    if "questions" not in inspector.get_table_names():
+        return
+    columns = {col["name"] for col in inspector.get_columns("questions")}
+    if "extra_json" not in columns:
+        sync_conn.execute(text("ALTER TABLE questions ADD COLUMN extra_json JSON"))
 
 
 class Database:
@@ -119,6 +132,7 @@ class Database:
     async def create_tables(self) -> None:
         async with self.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            await conn.run_sync(_apply_additive_migrations)
 
     async def dispose(self) -> None:
         await self.engine.dispose()

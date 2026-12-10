@@ -16,6 +16,11 @@ from wrapped_quiz.domain.entities import (
     TrackRef,
     WrappedSubmission,
 )
+from wrapped_quiz.domain.profile_dossier import (
+    build_mystery_profile_rounds,
+    eligible_profile_nicknames,
+    target_boss_round_count,
+)
 
 QUESTION_MIX_WEIGHTS: dict[QuestionMix, dict[RoundCategory, float]] = {
     QuestionMix.MUSIC_HEAVY: {
@@ -324,7 +329,11 @@ def apply_matched_track(question: Question, target: SongTarget, track: TrackRef)
 
 
 def _is_background_eligible(question: Question) -> bool:
-    if question.category in (RoundCategory.TOP_SONG_MYSTERY, RoundCategory.TOP_ARTIST):
+    if question.category in (
+        RoundCategory.TOP_SONG_MYSTERY,
+        RoundCategory.TOP_ARTIST,
+        RoundCategory.MYSTERY_PROFILE,
+    ):
         return False
     return "MOST Wrapped Top 5" not in question.prompt
 
@@ -449,11 +458,16 @@ class QuizGenerator:
                     if top1_song_conflict.get(cand.id) != owner
                 ]
 
-        # Pass 1: feature every submitted member at least once using mix-weighted categories
+        eligible_boss_nicks = eligible_profile_nicknames(submissions)
+        boss_budget = min(target_boss_round_count(max_questions), len(eligible_boss_nicks))
+        regular_limit = max(1, max_questions - boss_budget)
+
+        # Pass 1: feature every member once (cover non-boss-eligible members first)
         uncovered = list(dict.fromkeys(nicknames))
         rng.shuffle(uncovered)
+        uncovered.sort(key=lambda nick: 1 if nick in eligible_boss_nicks else 0)
         for nick in uncovered:
-            if len(selected) >= max_questions:
+            if len(selected) >= regular_limit:
                 break
             eligible_cats = [
                 cat for cat in order if any(q.subject_nickname == nick for q in buckets[cat])
@@ -472,31 +486,56 @@ class QuizGenerator:
             cat_counts[best_cat] += 1
             member_counts[nick] += 1
 
-        # Pass 2: fill remaining slots by weighted deficit, keeping #1 ahead of tier 1 & #2-#5
-        while len(selected) < max_questions and any(buckets.values()):
-            non_empty = [cat for cat in order if buckets[cat]]
-            best_cat = min(
-                non_empty,
-                key=lambda c: ((cat_counts[c] + 0.5) / weights[c], -weights[c], order.index(c)),
-            )
-            bucket = buckets[best_cat]
-            pick_idx = min(
-                range(len(bucket)),
-                key=lambda i: (
-                    priority_tiers.get(bucket[i].id, 0),
-                    -1
-                    if bucket[i].subject_nickname is None
-                    else member_counts[bucket[i].subject_nickname],
-                ),
-            )
-            chosen = bucket.pop(pick_idx)
-            selected.append(chosen)
-            _record_chosen(chosen)
-            cat_counts[best_cat] += 1
-            if chosen.subject_nickname:
-                member_counts[chosen.subject_nickname] += 1
+        def _fill_regular_slots(limit: int) -> None:
+            while len(selected) < limit and any(buckets.values()):
+                non_empty = [cat for cat in order if buckets[cat]]
+                best_cat = min(
+                    non_empty,
+                    key=lambda c: ((cat_counts[c] + 0.5) / weights[c], -weights[c], order.index(c)),
+                )
+                bucket = buckets[best_cat]
+                pick_idx = min(
+                    range(len(bucket)),
+                    key=lambda i: (
+                        priority_tiers.get(bucket[i].id, 0),
+                        -1
+                        if bucket[i].subject_nickname is None
+                        else member_counts[bucket[i].subject_nickname],
+                    ),
+                )
+                chosen = bucket.pop(pick_idx)
+                selected.append(chosen)
+                _record_chosen(chosen)
+                cat_counts[best_cat] += 1
+                if chosen.subject_nickname:
+                    member_counts[chosen.subject_nickname] += 1
 
-        ordered = self._interleave(selected, rng)
+        # Pass 2: fill regular slots by weighted deficit, keeping #1 ahead of tier 1 & #2-#5
+        _fill_regular_slots(regular_limit)
+
+        regular_targets = {
+            qid: target for qid, target in song_targets.items() if qid in {q.id for q in selected}
+        }
+        boss_questions, boss_targets = build_mystery_profile_rounds(
+            quiz_id=quiz_id,
+            submissions=submissions,
+            nicknames=nicknames,
+            regular_questions=selected,
+            regular_song_targets=regular_targets,
+            max_rounds=boss_budget,
+            tracks=tracks,
+            rng=rng,
+            match_track_fn=_match_track,
+            match_artist_fn=_match_artist_track,
+            song_target_cls=SongTarget,
+        )
+
+        # If anti-spoiler filtering produced fewer boss rounds than reserved, top up regular rounds
+        if len(selected) + len(boss_questions) < max_questions:
+            _fill_regular_slots(max_questions - len(boss_questions))
+
+        ordered = self._interleave(selected, rng) + boss_questions
+        song_targets.update(boss_targets)
         selected_ids: set[str] = set()
         for pos, q in enumerate(ordered):
             q.position = pos
@@ -512,7 +551,8 @@ class QuizGenerator:
             mystery_uris = {
                 q.track.uri
                 for q in ordered
-                if q.track is not None and q.category == RoundCategory.TOP_SONG_MYSTERY
+                if q.track is not None
+                and q.category in (RoundCategory.TOP_SONG_MYSTERY, RoundCategory.MYSTERY_PROFILE)
             }
             for q in ordered:
                 if q.track is not None:
@@ -542,6 +582,8 @@ class QuizGenerator:
                     if matched is not None:
                         apply_matched_track(q, target, matched)
                         used_uris.add(matched.uri)
+                        if q.category == RoundCategory.MYSTERY_PROFILE:
+                            mystery_uris.add(matched.uri)
             for q in ordered:
                 if q.track is not None:
                     continue

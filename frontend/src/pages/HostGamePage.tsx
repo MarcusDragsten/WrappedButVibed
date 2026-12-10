@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowRight, Disc3, Sparkles, Trophy, Users } from 'lucide-react';
+import { ArrowRight, Crown, Disc3, Sparkles, Trophy, Users } from 'lucide-react';
 import { wsUrl } from '../api/client';
 import { AnswerShape, PAD_THEMES } from '../components/AnswerShape';
+import { MysteryProfileCard } from '../components/MysteryProfileCard';
 import { QrCodeBox } from '../components/QrCodeBox';
 import { SpotifyPlayerDeck } from '../components/SpotifyPlayerDeck';
 import { useSpotifyPlayer } from '../hooks/useSpotifyPlayer';
@@ -16,6 +17,7 @@ import {
   shouldScheduleIntroCountdownTimer,
   stepIntroCountdown,
 } from '../utils/hostCountdown';
+import { computeUnlockedClueStage } from '../utils/profileClues';
 
 export function HostGamePage() {
   const { pin = '' } = useParams();
@@ -23,6 +25,7 @@ export function HostGamePage() {
   const [state, setState] = useState<LiveGameState | null>(null);
   const [wsError, setWsError] = useState('');
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [startCountdown, setStartCountdown] = useState<number | null>(null);
   const [lastActiveTrack, setLastActiveTrack] = useState<LiveTrackPayload | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -79,6 +82,12 @@ export function HostGamePage() {
     return true;
   }, [resetStartCountdown]);
 
+  const sendRevealNextClue = useCallback(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: 'reveal_next_clue' }));
+  }, []);
+
   const handleAdvance = useCallback(() => {
     if (!state || state.phase === 'PODIUM') return;
     if (state.phase === 'QUESTION_INTRO') {
@@ -129,7 +138,7 @@ export function HostGamePage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [handleAdvance]);
 
-  // Countdown timer synced to server started_at_ms
+  // Countdown timer & progressive clue clock synced to server started_at_ms
   useEffect(() => {
     const q = state?.question;
     if (state?.phase !== 'QUESTION_ACTIVE' || !q || !q.timer_enabled || !q.started_at_ms) {
@@ -138,7 +147,9 @@ export function HostGamePage() {
     }
     const deadline = q.started_at_ms + q.timer_seconds * 1000;
     const tick = () => {
-      const rem = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      const now = Date.now();
+      setNowMs(now);
+      const rem = Math.max(0, Math.ceil((deadline - now) / 1000));
       setSecondsLeft(rem);
     };
     tick();
@@ -213,6 +224,24 @@ export function HostGamePage() {
   const deckTrack =
     q?.track ??
     (state.phase === 'LEADERBOARD' || state.phase === 'PODIUM' ? lastActiveTrack : null);
+  const pointsMultiplier = q?.points_multiplier ?? 1;
+  const unlockedClueStage = q?.profile_dossier
+    ? computeUnlockedClueStage({
+        phase: state.phase,
+        timerEnabled: q.timer_enabled,
+        timerSeconds: q.timer_seconds,
+        startedAtMs: q.started_at_ms,
+        nowMs,
+        manualStage: q.unlocked_clue_stage,
+      })
+    : 1;
+  const revealedNickname =
+    state.phase === 'QUESTION_REVEAL' &&
+    q &&
+    q.correct_option_index !== null &&
+    q.correct_option_index !== undefined
+      ? (q.options[q.correct_option_index] ?? null)
+      : null;
 
   return (
     <div className="flex min-h-screen flex-col bg-[#0B0D0E] text-[#F5F7F5]">
@@ -312,6 +341,12 @@ export function HostGamePage() {
 
         {state.phase === 'QUESTION_INTRO' && q && (
           <div className="mx-auto max-w-4xl text-center space-y-6">
+            {pointsMultiplier > 1 && (
+              <div className="inline-flex items-center gap-2 rounded-full bg-[#F5B82E] px-5 py-2 text-sm font-extrabold uppercase tracking-widest text-[#1A1202] shadow-[0_0_24px_rgba(245,184,46,0.35)]">
+                <Crown className="h-4 w-4" aria-hidden="true" />
+                {pointsMultiplier}× Points Boss Round
+              </div>
+            )}
             <p className="tabular-nums-mono text-lg font-bold text-[#1ED760]">
               Round {q.index + 1} of {q.total} · {CATEGORY_LABELS[q.category]}
             </p>
@@ -342,9 +377,17 @@ export function HostGamePage() {
           <div className="space-y-8">
             <div className="flex flex-wrap items-start justify-between gap-6">
               <div className="space-y-2 max-w-4xl">
-                <p className="tabular-nums-mono text-base font-bold text-[#1ED760]">
-                  Round {q.index + 1} / {q.total} · {CATEGORY_LABELS[q.category]}
-                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <p className="tabular-nums-mono text-base font-bold text-[#1ED760]">
+                    Round {q.index + 1} / {q.total} · {CATEGORY_LABELS[q.category]}
+                  </p>
+                  {pointsMultiplier > 1 && !q.profile_dossier && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#F5B82E] px-3 py-0.5 text-xs font-extrabold uppercase tracking-wider text-[#1A1202]">
+                      <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+                      {pointsMultiplier}× BOSS ROUND
+                    </span>
+                  )}
+                </div>
                 <h1 className="text-4xl font-extrabold lg:text-5xl">{q.prompt}</h1>
                 {q.subtitle && <p className="text-xl text-[#B3BDB8]">{q.subtitle}</p>}
               </div>
@@ -371,7 +414,20 @@ export function HostGamePage() {
               </div>
             </div>
 
-            {state.phase === 'QUESTION_REVEAL' && q.reveal_detail && (
+            {q.profile_dossier && (
+              <MysteryProfileCard
+                dossier={q.profile_dossier}
+                revealed={state.phase === 'QUESTION_REVEAL'}
+                revealedNickname={revealedNickname}
+                unlockedStage={unlockedClueStage}
+                pointsMultiplier={pointsMultiplier}
+                timerEnabled={q.timer_enabled}
+                hasTrack={Boolean(q.track)}
+                onRevealNextClue={sendRevealNextClue}
+              />
+            )}
+
+            {state.phase === 'QUESTION_REVEAL' && q.reveal_detail && !q.profile_dossier && (
               <div className="rounded-2xl border border-[#1ED760] bg-[#14171A] px-6 py-5 text-2xl font-bold text-[#1ED760]">
                 {q.reveal_detail}
               </div>

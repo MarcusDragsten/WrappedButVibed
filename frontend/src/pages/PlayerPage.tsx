@@ -1,9 +1,14 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { CheckCircle2, Disc3, Trophy, XCircle } from 'lucide-react';
+import { CheckCircle2, Crown, Disc3, Trophy, XCircle } from 'lucide-react';
 import { api, wsUrl } from '../api/client';
 import { AnswerShape, PAD_THEMES } from '../components/AnswerShape';
 import type { LiveGameState } from '../types/models';
+import {
+  computeUnlockedClueStage,
+  getUnlockedClues,
+  TOTAL_CLUE_STAGES,
+} from '../utils/profileClues';
 
 export function PlayerPage() {
   const { pin: paramPin } = useParams();
@@ -18,6 +23,7 @@ export function PlayerPage() {
   const [busy, setBusy] = useState(false);
 
   const [numericGuess, setNumericGuess] = useState<number>(0);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const wsRef = useRef<WebSocket | null>(null);
 
   const connectSocket = useCallback((roomPin: string, token: string) => {
@@ -73,6 +79,22 @@ export function PlayerPage() {
       setNumericGuess(Math.round((lo + hi) / 2));
     }
   }, [state?.question?.id, state?.question?.kind, state?.question?.numeric_min, state?.question?.numeric_max]);
+
+  // Sync progressive clue unlocks with the countdown timer on player phones
+  useEffect(() => {
+    const q = state?.question;
+    if (
+      state?.phase !== 'QUESTION_ACTIVE' ||
+      !q?.profile_dossier ||
+      !q.timer_enabled ||
+      !q.started_at_ms
+    ) {
+      return;
+    }
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, [state?.phase, state?.question]);
 
   async function handleJoin(e: FormEvent) {
     e.preventDefault();
@@ -175,6 +197,21 @@ export function PlayerPage() {
 
   const me = state?.me;
   const q = state?.question;
+  const pointsMultiplier = q?.points_multiplier ?? 1;
+  const unlockedClueStage =
+    state && q?.profile_dossier
+      ? computeUnlockedClueStage({
+          phase: state.phase,
+          timerEnabled: q.timer_enabled,
+          timerSeconds: q.timer_seconds,
+          startedAtMs: q.started_at_ms,
+          nowMs,
+          manualStage: q.unlocked_clue_stage,
+        })
+      : 1;
+  const unlockedClues = q?.profile_dossier
+    ? getUnlockedClues(q.profile_dossier.clues, unlockedClueStage)
+    : [];
 
   return (
     <div className="flex min-h-screen flex-col bg-[#0B0D0E] text-[#F5F7F5]">
@@ -207,6 +244,12 @@ export function PlayerPage() {
           </div>
         ) : state.phase === 'QUESTION_INTRO' ? (
           <div className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-8 text-center space-y-3">
+            {pointsMultiplier > 1 && (
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-[#F5B82E] px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-[#1A1202]">
+                <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+                {pointsMultiplier}× BOSS ROUND
+              </div>
+            )}
             <p className="tabular-nums-mono text-sm font-bold text-[#1ED760]">
               Round {(q?.index ?? 0) + 1} of {state.total_questions}
             </p>
@@ -222,7 +265,50 @@ export function PlayerPage() {
             </div>
           ) : q.kind === 'multiple_choice' ? (
             <div className="space-y-4">
+              {pointsMultiplier > 1 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F5B82E] px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-[#1A1202]">
+                    <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+                    {pointsMultiplier}× BOSS ROUND
+                  </span>
+                  {q.profile_dossier && (
+                    <span className="tabular-nums-mono text-xs font-bold text-[#F5B82E]">
+                      Clues {unlockedClueStage}/{TOTAL_CLUE_STAGES}
+                    </span>
+                  )}
+                </div>
+              )}
               <h1 className="text-lg font-bold leading-snug">{q.prompt}</h1>
+              {q.profile_dossier && (
+                <div
+                  aria-label="Unlocked mystery profile clues"
+                  className="rounded-xl border border-[#F5B82E]/40 bg-[#14171A] p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold uppercase tracking-wider text-[#8B9690]">
+                      Wrapped Dossier Clues
+                    </span>
+                    <span className="tabular-nums-mono font-bold text-[#1ED760]">
+                      {unlockedClues.length}/{q.profile_dossier.clues.length} shown
+                    </span>
+                  </div>
+                  <div className="grid gap-2">
+                    {unlockedClues.map((clue, idx) => (
+                      <div
+                        key={`${clue.label}-${idx}`}
+                        className="clue-drop-in flex items-baseline justify-between gap-3 rounded-lg bg-[#1D2226] px-3 py-2"
+                      >
+                        <span className="text-xs font-semibold uppercase tracking-wide text-[#8B9690]">
+                          {clue.label}
+                        </span>
+                        <span className="text-right text-sm font-bold text-[#F5F7F5]">
+                          {clue.value}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 {q.options.map((opt, idx) => {
                   const theme = PAD_THEMES[idx % 4];
@@ -245,6 +331,12 @@ export function PlayerPage() {
               onSubmit={submitNumeric}
               className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 space-y-6"
             >
+              {pointsMultiplier > 1 && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F5B82E] px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-[#1A1202]">
+                  <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+                  {pointsMultiplier}× BOSS ROUND
+                </span>
+              )}
               <h1 className="text-xl font-bold">{q.prompt}</h1>
               <div className="space-y-3">
                 <div className="tabular-nums-mono text-center text-4xl font-extrabold text-[#1ED760]">
@@ -285,6 +377,12 @@ export function PlayerPage() {
                 <h1 className="text-3xl font-extrabold text-[#1ED760]">
                   +{me.last_answer.points_awarded.toLocaleString()} pts
                 </h1>
+                {pointsMultiplier > 1 && (
+                  <p className="inline-flex items-center gap-1 rounded-full bg-[#F5B82E] px-3 py-0.5 text-xs font-extrabold uppercase tracking-wider text-[#1A1202]">
+                    <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+                    {pointsMultiplier}× Boss Bonus
+                  </p>
+                )}
                 <p className="text-sm text-[#B3BDB8]">Nice call! Streak: {me.streak}</p>
               </>
             ) : (
