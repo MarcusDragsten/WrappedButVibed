@@ -345,6 +345,64 @@ export interface SuperlativeLeader {
   value: number;
 }
 
+export interface AudioTwinEntry {
+  location: string;
+  nickname: string;
+  gift_song: string | null;
+}
+
+export interface MixtapeEntry {
+  submission_id: string;
+  nickname: string;
+  top_song: string | null;
+  top_album: string | null;
+  top_artist: string | null;
+  top_song_play_count: number | null;
+}
+
+export interface CompatibilityMatch {
+  partner: string;
+  score: number;
+  shared_artists: string[];
+  shared_songs: string[];
+  shared_genres: string[];
+  shared_album: string | null;
+}
+
+export interface CompatibilityOpposite {
+  partner: string;
+  score: number;
+  partner_sample_artists: string[];
+  partner_sample_genres: string[];
+}
+
+export interface MemberCompatibility {
+  nickname: string;
+  closest_match: CompatibilityMatch | null;
+  biggest_opposite: CompatibilityOpposite | null;
+  top_matches: CompatibilityMatch[];
+}
+
+export interface ResolvedMixtapeItem {
+  submission_id: string;
+  nickname: string;
+  track: TrackRef | null;
+  album_image_url: string | null;
+}
+
+export interface ResolveMixtapeResponse {
+  spotify_connected: boolean;
+  rate_limited: boolean;
+  items: ResolvedMixtapeItem[];
+}
+
+export interface CreateTeamPlaylistResponse {
+  playlist_id: string;
+  name: string;
+  external_url: string | null;
+  track_count: number;
+}
+
 export interface TeamWrappedData {
   quiz_id: string;
   quiz_title: string;
@@ -382,6 +440,8 @@ export interface TeamWrappedData {
     } | null;
     team_top_artists: SharedItem[];
     team_top_genres: SharedItem[];
+    shared_songs: SharedItem[];
+    shared_albums: SharedItem[];
     biggest_superfan: {
       by_global_rank: SuperfanEntry | null;
       by_listening_power: SuperfanEntry | null;
@@ -398,6 +458,8 @@ export interface TeamWrappedData {
   };
   locations: {
     listening_places: { location: string; nicknames: string[] }[];
-    audio_twins: { location: string; nickname: string; gift_song: string | null }[];
+    audio_twins: AudioTwinEntry[];
   };
+  mixtape_entries: MixtapeEntry[];
+  member_compatibilities: MemberCompatibility[];
 }

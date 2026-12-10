@@ -20,7 +20,8 @@ SPOTIFY_HOST_SCOPES = (
     "user-modify-playback-state "
     "user-read-playback-state "
     "playlist-read-private "
-    "playlist-read-collaborative"
+    "playlist-read-collaborative "
+    "playlist-modify-private"
 )
 
 
@@ -245,3 +246,70 @@ class SpotifyClient:
                 self._search_cache.popitem(last=False)
 
         return results
+
+    async def create_playlist(
+        self,
+        access_token: str,
+        *,
+        name: str,
+        description: str = "",
+        public: bool = False,
+    ) -> dict[str, Any]:
+        payload = {
+            "name": name,
+            "description": description,
+            "public": public,
+        }
+        headers = {"Authorization": f"Bearer {access_token}"}
+        client = self._http()
+        resp = await client.post(
+            f"{SPOTIFY_API_BASE}/me/playlists",
+            json=payload,
+            headers=headers,
+        )
+        if resp.status_code in (404, 405):
+            me = await self.get_current_user(access_token)
+            user_id = me.get("id")
+            if not user_id:
+                raise SpotifyAPIError(500, "Could not determine Spotify user ID.")
+            resp = await client.post(
+                f"{SPOTIFY_API_BASE}/users/{user_id}/playlists",
+                json=payload,
+                headers=headers,
+            )
+        if resp.status_code >= 400:
+            raise SpotifyAPIError(resp.status_code, f"Playlist creation failed: {resp.text}")
+        data = resp.json()
+        return {
+            "id": data["id"],
+            "name": data.get("name") or name,
+            "external_url": (data.get("external_urls") or {}).get("spotify"),
+        }
+
+    async def add_tracks_to_playlist(
+        self, access_token: str, playlist_id: str, uris: list[str]
+    ) -> None:
+        if not uris:
+            return
+        headers = {"Authorization": f"Bearer {access_token}"}
+        client = self._http()
+        use_legacy_tracks = False
+        for i in range(0, len(uris), 100):
+            chunk = uris[i : i + 100]
+            suffix = "tracks" if use_legacy_tracks else "items"
+            resp = await client.post(
+                f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/{suffix}",
+                json={"uris": chunk},
+                headers=headers,
+            )
+            if not use_legacy_tracks and resp.status_code in (404, 405):
+                use_legacy_tracks = True
+                resp = await client.post(
+                    f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/tracks",
+                    json={"uris": chunk},
+                    headers=headers,
+                )
+            if resp.status_code >= 400:
+                raise SpotifyAPIError(
+                    resp.status_code, f"Adding playlist tracks failed: {resp.text}"
+                )

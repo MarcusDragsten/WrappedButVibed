@@ -9,6 +9,13 @@ import {
   layoutListeningAgePoints,
   scaleLinear,
 } from '../src/utils/teamWrappedCharts.ts';
+import {
+  groupAudioTwinPins,
+  lookupLocationCoords,
+  MAP_HEIGHT,
+  MAP_WIDTH,
+  WORLD_LAND_PATHS,
+} from '../src/utils/worldMapCoords.ts';
 
 test('computePaddedDomain and scaleLinear never produce NaN on sparse or identical values', () => {
   const same = computePaddedDomain([30, 30]);
@@ -106,4 +113,54 @@ test('Team Wrapped route and entry buttons are wired in App, HostGamePage, and Q
   assert.match(hostGameSrc, /\/host\/quizzes\/\$\{state\.quiz_id\}\/wrapped/);
   assert.match(studioSrc, /Team Wrapped/);
   assert.match(studioSrc, /\/host\/quizzes\/\$\{quiz\.id\}\/wrapped/);
+});
+
+test('lookupLocationCoords resolves English/Norwegian countries, Nordic cities, US cities, and handles unknown fallback', () => {
+  const oslo = lookupLocationCoords('Oslo, Norge');
+  assert.ok(oslo && oslo.lat > 59 && oslo.lon > 10);
+
+  const tromso = lookupLocationCoords('Tromsø');
+  assert.ok(tromso && tromso.lat > 69 && tromso.lon > 18);
+
+  const austriaNo = lookupLocationCoords('Østerrike');
+  assert.ok(austriaNo && austriaNo.lat > 46 && austriaNo.lat < 49);
+
+  const tokyo = lookupLocationCoords('Tokyo, Japan');
+  assert.ok(tokyo && tokyo.lat > 35 && tokyo.lon > 139);
+
+  const austin = lookupLocationCoords('Austin, Texas');
+  assert.ok(austin && austin.lat > 29 && austin.lon < -97);
+
+  // Unknown custom locations safely return null
+  assert.equal(lookupLocationCoords('Atlantis Undersea Dome'), null);
+  assert.equal(lookupLocationCoords('   '), null);
+});
+
+test('groupAudioTwinPins clusters shared cities, preserves unmapped entries, and projects inside SVG bounds', () => {
+  assert.ok(WORLD_LAND_PATHS.length >= 10);
+  assert.ok(WORLD_LAND_PATHS.every((d) => d.startsWith('M') && d.endsWith('Z')));
+
+  const { pins, unmapped } = groupAudioTwinPins([
+    { location: 'Oslo, Norway', nickname: 'Astrid', gift_song: 'Midnight City - M83' },
+    { location: 'oslo, norge', nickname: 'Henrik', gift_song: 'Take On Me - a-ha' },
+    { location: 'Tokyo, Japan', nickname: 'Nora', gift_song: 'Plastic Love' },
+    { location: 'Moon Base Alpha', nickname: 'Soren', gift_song: 'Space Oddity' },
+  ]);
+
+  assert.equal(pins.length, 2);
+  const osloPin = pins.find((p) => p.label.toLowerCase().includes('oslo'));
+  assert.ok(osloPin);
+  assert.equal(osloPin.entries.length, 2);
+  assert.deepEqual(
+    osloPin.entries.map((e) => e.nickname),
+    ['Astrid', 'Henrik']
+  );
+
+  for (const pin of pins) {
+    assert.ok(pin.x >= 0 && pin.x <= MAP_WIDTH);
+    assert.ok(pin.y >= 0 && pin.y <= MAP_HEIGHT);
+  }
+
+  assert.equal(unmapped.length, 1);
+  assert.equal(unmapped[0].nickname, 'Soren');
 });

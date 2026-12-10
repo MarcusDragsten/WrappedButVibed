@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from wrapped_quiz.domain.entities import Quiz
 from wrapped_quiz.domain.team_wrapped import Archetype, TeamWrappedStats
+from wrapped_quiz.presentation.schemas import TrackRefSchema
 
 
 class _ORMBase(BaseModel):
@@ -120,12 +121,46 @@ class TeamAwardsSchema(_ORMBase):
     lone_wolf: LoneWolfSchema | None
     team_top_artists: list[SharedItemSchema]
     team_top_genres: list[SharedItemSchema]
+    shared_songs: list[SharedItemSchema]
+    shared_albums: list[SharedItemSchema]
     biggest_superfan: BiggestSuperfanSchema | None
     most_obsessed_loop: MostObsessedLoopSchema | None
     most_minutes: SuperlativeLeaderSchema | None
     most_genres: SuperlativeLeaderSchema | None
     most_songs: SuperlativeLeaderSchema | None
     most_artists: SuperlativeLeaderSchema | None
+
+
+class MixtapeEntrySchema(_ORMBase):
+    submission_id: str
+    nickname: str
+    top_song: str | None
+    top_album: str | None
+    top_artist: str | None
+    top_song_play_count: int | None
+
+
+class CompatibilityMatchSchema(_ORMBase):
+    partner: str
+    score: int
+    shared_artists: list[str]
+    shared_songs: list[str]
+    shared_genres: list[str]
+    shared_album: str | None
+
+
+class CompatibilityOppositeSchema(_ORMBase):
+    partner: str
+    score: int
+    partner_sample_artists: list[str]
+    partner_sample_genres: list[str]
+
+
+class MemberCompatibilitySchema(_ORMBase):
+    nickname: str
+    closest_match: CompatibilityMatchSchema | None
+    biggest_opposite: CompatibilityOppositeSchema | None
+    top_matches: list[CompatibilityMatchSchema]
 
 
 class LocationGroupSchema(_ORMBase):
@@ -154,6 +189,8 @@ class TeamWrappedResponseSchema(_ORMBase):
     sound_statuses: list[SoundStatusSliceSchema]
     awards: TeamAwardsSchema
     locations: TeamLocationsSchema
+    mixtape_entries: list[MixtapeEntrySchema]
+    member_compatibilities: list[MemberCompatibilitySchema]
 
     @classmethod
     def from_domain(cls, quiz: Quiz, stats: TeamWrappedStats) -> TeamWrappedResponseSchema:
@@ -168,5 +205,37 @@ class TeamWrappedResponseSchema(_ORMBase):
                 "sound_statuses": stats.sound_statuses,
                 "awards": stats.awards,
                 "locations": stats.locations,
+                "mixtape_entries": stats.mixtape_entries,
+                "member_compatibilities": stats.member_compatibilities,
             }
         )
+
+
+class ResolveMixtapeRequestSchema(BaseModel):
+    submission_ids: list[str] | None = None
+
+
+class ResolvedMixtapeItemSchema(_ORMBase):
+    submission_id: str
+    nickname: str
+    track: TrackRefSchema | None = None
+    album_image_url: str | None = None
+
+
+class ResolveMixtapeResponseSchema(BaseModel):
+    spotify_connected: bool
+    rate_limited: bool
+    items: list[ResolvedMixtapeItemSchema]
+
+
+class CreateTeamPlaylistRequestSchema(BaseModel):
+    name: str | None = Field(default=None, max_length=100)
+    description: str | None = Field(default=None, max_length=300)
+    track_uris: list[str] | None = None
+
+
+class CreateTeamPlaylistResponseSchema(BaseModel):
+    playlist_id: str
+    name: str
+    external_url: str | None = None
+    track_count: int
