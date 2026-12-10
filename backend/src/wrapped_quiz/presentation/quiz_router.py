@@ -188,6 +188,7 @@ async def audit_submissions(
             track_searcher=track_searcher,
             verify_spotify=verify_spotify,
             spotify_connected=has_token,
+            submission_ids=body.submission_ids if body else None,
         )
         return SubmissionAuditResponseSchema.from_domain(report)
     except Exception as exc:

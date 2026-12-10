@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import time
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -11,6 +12,8 @@ from typing import Protocol
 from wrapped_quiz.domain.data_quality import (
     UNIFIABLE_LIST_FIELDS,
     UNIFIABLE_SCALAR_FIELDS,
+    FormatHint,
+    FuzzyCluster,
     SpotifyCheckItem,
     SubmissionAuditReport,
     evaluate_spotify_match,
@@ -74,6 +77,12 @@ class NotFoundError(Exception):
 
 class ForbiddenError(Exception):
     pass
+
+
+def _run_local_audit(
+    submissions: list[WrappedSubmission],
+) -> tuple[list[FuzzyCluster], list[FormatHint]]:
+    return find_fuzzy_clusters(submissions), find_format_hints(submissions)
 
 
 class QuizService:
@@ -236,11 +245,12 @@ class QuizService:
         track_searcher: TrackSearcher | None = None,
         verify_spotify: bool = False,
         spotify_connected: bool | None = None,
+        submission_ids: list[str] | None = None,
+        deadline_seconds: float = 20.0,
     ) -> SubmissionAuditReport:
         await self.get_quiz_for_host(quiz_id, host_id)
         submissions = await self._submissions.list_by_quiz(quiz_id)
-        fuzzy_clusters = find_fuzzy_clusters(submissions)
-        format_hints = find_format_hints(submissions)
+        fuzzy_clusters, format_hints = await asyncio.to_thread(_run_local_audit, submissions)
 
         is_connected = (
             spotify_connected if spotify_connected is not None else track_searcher is not None
@@ -249,10 +259,16 @@ class QuizService:
         spotify_checks: list[SpotifyCheckItem] = []
 
         if verify_spotify and track_searcher is not None and submissions:
+            if submission_ids is not None:
+                allowed_ids = set(submission_ids)
+                spotify_submissions = [s for s in submissions if s.id in allowed_ids]
+            else:
+                spotify_submissions = submissions
+
             check_targets: list[tuple[WrappedSubmission, str, str, int | None, str]] = []
             unique_lookups: dict[tuple[str, str], str] = {}
 
-            for sub in submissions:
+            for sub in spotify_submissions:
                 raw_targets: list[tuple[str, str, int | None, str | None]] = [
                     ("song", "top_songs", 0, sub.top_songs[0] if sub.top_songs else None),
                     ("song", "intro_track", None, sub.intro_track),
@@ -267,7 +283,11 @@ class QuizService:
                         unique_lookups.setdefault((kind, cleaned.lower()), cleaned)
 
             if unique_lookups:
-                cache, rate_limited = await self._run_track_lookups(unique_lookups, track_searcher)
+                cache, rate_limited = await self._run_track_lookups(
+                    unique_lookups,
+                    track_searcher,
+                    deadline_seconds=deadline_seconds,
+                )
                 for sub, kind, field_name, idx, cleaned in check_targets:
                     candidates = cache.get((kind, cleaned.lower())) or []
                     matched = match_spotify_candidate(field_name, cleaned, candidates)
@@ -405,33 +425,55 @@ class QuizService:
         self,
         unique_lookups: dict[tuple[str, str], str],
         track_searcher: TrackSearcher,
+        *,
+        deadline_seconds: float = 20.0,
     ) -> tuple[dict[tuple[str, str], list[TrackRef]], bool]:
-        sem = asyncio.Semaphore(4)
+        sem = asyncio.Semaphore(6)
         cache: dict[tuple[str, str], list[TrackRef]] = {}
         rate_limited = False
+        stop_lookups = False
+        deadline = time.monotonic() + deadline_seconds
 
         async def _safe_search(query: str) -> list[TrackRef]:
-            nonlocal rate_limited
-            if rate_limited:
+            nonlocal rate_limited, stop_lookups
+            if stop_lookups:
+                return []
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                stop_lookups = True
                 return []
             try:
-                return await track_searcher(query)
+                return await asyncio.wait_for(track_searcher(query), timeout=remaining)
+            except TimeoutError:
+                stop_lookups = True
+                logger.warning(
+                    "Track search time budget (%.1fs) exceeded; returning partial results.",
+                    deadline_seconds,
+                )
+                return []
             except Exception as exc:
-                if getattr(exc, "status_code", None) == 429:
+                status_code = getattr(exc, "status_code", None)
+                if status_code == 429:
                     rate_limited = True
+                    stop_lookups = True
+                elif status_code in (401, 403):
+                    stop_lookups = True
                 logger.warning("Best-effort track search failed for %r: %s", query, exc)
                 return []
 
         async def _lookup(key: tuple[str, str], raw_query: str) -> None:
             kind, _ = key
             async with sem:
+                if stop_lookups or time.monotonic() >= deadline:
+                    cache[key] = []
+                    return
                 if kind == "artist":
                     safe_artist = raw_query.replace('"', "").strip()
                     if not safe_artist:
                         cache[key] = []
                         return
                     results = await _safe_search(f'artist:"{safe_artist}"')
-                    if not rate_limited and match_artist_track(raw_query, results) is None:
+                    if not stop_lookups and match_artist_track(raw_query, results) is None:
                         fallback = await _safe_search(safe_artist)
                         if fallback:
                             results = results + fallback
@@ -449,7 +491,7 @@ class QuizService:
                         else f'album:"{safe_album}"'
                     )
                     results = await _safe_search(strict_query)
-                    if not rate_limited and match_album_track(raw_query, results) is None:
+                    if not stop_lookups and match_album_track(raw_query, results) is None:
                         fallback_query = (
                             f"{safe_album} {safe_artist}" if safe_artist else safe_album
                         )

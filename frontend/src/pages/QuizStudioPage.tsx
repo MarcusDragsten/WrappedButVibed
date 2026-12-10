@@ -24,6 +24,11 @@ import { api } from '../api/client';
 import { QrCodeBox } from '../components/QrCodeBox';
 import { SpotifyTrackPicker } from '../components/SpotifyTrackPicker';
 import { SubmissionAuditPanel } from '../components/SubmissionAuditPanel';
+import {
+  mergeSpotifyAuditBatch,
+  runBatchedSubmissionAudit,
+  type SpotifyAuditProgress,
+} from '../utils/submissionAudit';
 import { SubmissionDetailsPanel } from '../components/SubmissionDetailsPanel';
 import {
   CATEGORY_LABELS,
@@ -147,6 +152,11 @@ export function QuizStudioPage() {
   const [auditReport, setAuditReport] = useState<SubmissionAuditReport | null>(null);
   const [auditRunId, setAuditRunId] = useState(0);
   const [auditBusyKey, setAuditBusyKey] = useState<string | null>(null);
+  const [auditSpotifyProgress, setAuditSpotifyProgress] = useState<SpotifyAuditProgress | null>(
+    null
+  );
+  const [auditSpotifyError, setAuditSpotifyError] = useState<string | null>(null);
+  const activeAuditRunRef = useRef(0);
 
   // Question editor + track picker
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -200,30 +210,70 @@ export function QuizStudioPage() {
     setQuiz(updated);
   }
 
+  useEffect(() => {
+    return () => {
+      activeAuditRunRef.current += 1;
+    };
+  }, []);
+
   async function handlePurge() {
     if (!quiz) return;
     const res = await api.purgeSubmissions(quiz.id);
+    activeAuditRunRef.current += 1;
     setSubmissions([]);
     setExpandedSubIds({});
     setEditingSubId(null);
     setAuditReport(null);
     setAuditOpen(false);
+    setAuditing(false);
+    setAuditSpotifyProgress(null);
+    setAuditSpotifyError(null);
     setNotice(`Purged ${res.deleted} contestant submission(s) from the database.`);
+  }
+
+  function handleCloseAudit() {
+    activeAuditRunRef.current += 1;
+    setAuditOpen(false);
+    setAuditing(false);
+    setAuditSpotifyProgress(null);
   }
 
   async function handleRunAudit() {
     if (!quiz) return;
+    const myRun = activeAuditRunRef.current + 1;
+    activeAuditRunRef.current = myRun;
+    const isCancelled = () => activeAuditRunRef.current !== myRun;
+
     setAuditOpen(true);
     setAuditing(true);
+    setAuditSpotifyProgress(null);
+    setAuditSpotifyError(null);
     setError('');
     try {
-      const report = await api.auditSubmissions(quiz.id);
-      setAuditReport(report);
-      setAuditRunId((n) => n + 1);
+      await runBatchedSubmissionAudit({
+        runAudit: (req) => api.auditSubmissions(quiz.id, req),
+        submissionIds: submissions.map((s) => s.id),
+        isCancelled,
+        onLocalReport: (localReport) => {
+          setAuditReport(localReport);
+          setAuditRunId((n) => n + 1);
+        },
+        onSpotifyBatch: (batchReport) => {
+          setAuditReport((prev) =>
+            prev ? mergeSpotifyAuditBatch(prev, batchReport) : batchReport
+          );
+        },
+        onProgress: (progress) => setAuditSpotifyProgress(progress),
+        onSpotifyError: (msg) => setAuditSpotifyError(msg),
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Data check failed.');
+      if (!isCancelled()) {
+        setError(err instanceof Error ? err.message : 'Data check failed.');
+      }
     } finally {
-      setAuditing(false);
+      if (!isCancelled()) {
+        setAuditing(false);
+      }
     }
   }
 
@@ -840,10 +890,12 @@ export function QuizStudioPage() {
                   report={auditReport}
                   runId={auditRunId}
                   loading={auditing}
+                  spotifyProgress={auditSpotifyProgress}
+                  spotifyError={auditSpotifyError}
                   busyKey={auditBusyKey}
                   spotifyConfigured={Boolean(auth?.spotify_configured)}
                   onRerun={handleRunAudit}
-                  onClose={() => setAuditOpen(false)}
+                  onClose={handleCloseAudit}
                   onUnifyCluster={handleUnifyCluster}
                   onApplySpotifySpelling={handleApplySpotifySpelling}
                   onEditSubmission={handleEditSubmissionFromAudit}

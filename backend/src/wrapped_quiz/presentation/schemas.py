@@ -340,6 +340,7 @@ class ImportCommitResponse(BaseModel):
 
 class AuditSubmissionsRequestSchema(BaseModel):
     verify_spotify: bool | None = None
+    submission_ids: list[str] | None = None
 
 
 class FuzzyVariantSchema(BaseModel):

@@ -138,6 +138,70 @@ async def test_spotify_2026_endpoints_and_search_limit_clamping() -> None:
     found = await client.search_tracks("tok", "Espresso", limit=50)
     assert len(found) == 1
     assert found[0].artist == "Sabrina Carpenter"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_spotify_client_reuses_http_client_caches_search_and_closes() -> None:
+    calls = 0
+    fail_once = True
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls, fail_once
+        calls += 1
+        q = request.url.params.get("q", "")
+        if q == "Flaky Song" and fail_once:
+            fail_once = False
+            return httpx.Response(500, json={"error": "temporary"})
+        return httpx.Response(
+            200,
+            json={
+                "tracks": {
+                    "items": [
+                        {
+                            "uri": f"spotify:track:{calls}",
+                            "name": q,
+                            "artists": [{"name": "Artist"}],
+                            "album": {"images": []},
+                        }
+                    ]
+                }
+            },
+        )
+
+    client = SpotifyClient(
+        client_id="cid",
+        redirect_uri="http://127.0.0.1:8000/callback",
+        transport=httpx.MockTransport(handler),
+    )
+
+    first = await client.search_tracks("tok", "Midnight City", limit=5)
+    http_instance = client._client
+    assert http_instance is not None
+    assert not http_instance.is_closed
+
+    # Same query with different case/whitespace hits TTL cache and reuses client.
+    second = await client.search_tracks("tok", "  midnight city  ", limit=5)
+    assert second == first
+    assert calls == 1
+    assert client._client is http_instance
+
+    # Errors are not cached; subsequent retry succeeds using the same pooled client.
+    with pytest.raises(SpotifyAPIError) as exc_info:
+        await client.search_tracks("tok", "Flaky Song", limit=5)
+    assert exc_info.value.status_code == 500
+    recovered = await client.search_tracks("tok", "Flaky Song", limit=5)
+    assert len(recovered) == 1
+    assert calls == 3
+    assert client._client is http_instance
+
+    # aclose() closes the persistent client cleanly; later calls recreate it lazily.
+    await client.aclose()
+    assert http_instance.is_closed
+    assert client._client is None
+    await client.search_tracks("tok", "Another Track", limit=5)
+    assert client._client is not None and client._client is not http_instance
+    await client.aclose()
 
 
 def _make_service(submissions: list[WrappedSubmission]) -> QuizService:
