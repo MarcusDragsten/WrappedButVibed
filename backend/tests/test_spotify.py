@@ -297,13 +297,15 @@ async def test_auto_match_attaches_tracks_masks_subtitle_and_respects_playlist_p
         assert iq.track is not None
         assert iq.subtitle == "Track masked until reveal."
 
-    # Audio Twin question gets gift song attached without changing its subtitle
-    twin_q = next(q for q in qs if "Audio Twin" in q.prompt)
-    assert twin_q.track is not None
-    assert twin_q.track.uri == "spotify:track:starlight"
-    assert twin_q.subtitle == "Wrapped 2026 Audio Twin"
+    # Audio Twin gift song round is promoted to music-backed and spoiler-shielded when matched
+    gift_q = next(q for q in qs if q.reveal_detail and "Audio Twin gift:" in q.reveal_detail)
+    assert gift_q.track is not None
+    assert gift_q.track.uri == "spotify:track:starlight"
+    assert gift_q.spoiler_shield is True
+    assert gift_q.prompt == "Whose 2026 Audio Twin gifted them this mystery track?"
+    assert gift_q.subtitle == "Track masked until reveal."
 
-    # Non-song questions stay without a track
+    # Artist question without a matching catalog result stays unmatched with text fallback
     artist_qs = [q for q in qs if q.category == RoundCategory.TOP_ARTIST]
     assert artist_qs
     assert all(q.track is None for q in artist_qs)
@@ -456,24 +458,40 @@ async def test_auto_match_attaches_artist_top_track_and_avoids_mystery_song_coll
 
     m83_song = next(q for q in qs if q.reveal_detail and "Midnight City" in q.reveal_detail)
     m83_artist = next(
-        q for q in qs if q.category == RoundCategory.TOP_ARTIST and '"M83"' in q.prompt
+        q
+        for q in qs
+        if q.category == RoundCategory.TOP_ARTIST
+        and q.reveal_detail
+        and "#1 Artist: M83" in q.reveal_detail
     )
     bey_artist = next(
-        q for q in qs if q.category == RoundCategory.TOP_ARTIST and '"Beyoncé"' in q.prompt
+        q
+        for q in qs
+        if q.category == RoundCategory.TOP_ARTIST
+        and q.reveal_detail
+        and "Top 5 Artist: Beyoncé" in q.reveal_detail
     )
     queen_artist = next(
-        q for q in qs if q.category == RoundCategory.TOP_ARTIST and '"Queen"' in q.prompt
+        q
+        for q in qs
+        if q.category == RoundCategory.TOP_ARTIST
+        and q.reveal_detail
+        and "#1 Artist: Queen" in q.reveal_detail
     )
 
     assert m83_song.track is not None and m83_song.track.uri == "spotify:track:m83-mc"
     assert m83_artist.track is not None and m83_artist.track.uri == "spotify:track:m83-wait"
-    assert m83_artist.spoiler_shield is False
+    assert m83_artist.spoiler_shield is True
+    assert m83_artist.prompt == "Listen closely — whose #1 Artist of 2026 is playing?"
+    assert m83_artist.subtitle == "Artist & track masked until reveal."
 
     assert bey_artist.track is not None and bey_artist.track.uri == "spotify:track:bey-halo"
-    assert bey_artist.spoiler_shield is False
+    assert bey_artist.spoiler_shield is True
+    assert bey_artist.prompt == "Whose Top 5 Artists of 2026 included the artist playing now?"
+    assert bey_artist.subtitle == "Artist & track masked until reveal."
 
     assert queen_artist.track is not None and queen_artist.track.uri == "spotify:track:q-wwry"
-    assert queen_artist.spoiler_shield is False
+    assert queen_artist.spoiler_shield is True
     assert 'artist:"M83"' in searched
     assert 'artist:"Beyoncé"' in searched and "Beyoncé" in searched
 
@@ -627,20 +645,34 @@ async def test_auto_match_album_tracks_strict_fallback_and_priority() -> None:
         question_mix=QuestionMix.ALL_MUSIC,
     )
 
-    m83_album = next(q for q in qs if "Hurry Up, We're Dreaming" in q.prompt)
-    dp_album = next(q for q in qs if "Random Access Memories" in q.prompt)
-    m83_artist = next(q for q in qs if '"M83"' in q.prompt)
-    dp_artist = next(q for q in qs if '"Daft Punk"' in q.prompt)
+    m83_album = next(
+        q
+        for q in qs
+        if q.reveal_detail and "Top Album: Hurry Up, We're Dreaming" in q.reveal_detail
+    )
+    dp_album = next(
+        q for q in qs if q.reveal_detail and "Top Album: Random Access Memories" in q.reveal_detail
+    )
+    m83_artist = next(
+        q for q in qs if q.reveal_detail and "#1 Artist: M83" in q.reveal_detail
+    )
+    dp_artist = next(
+        q for q in qs if q.reveal_detail and "#1 Artist: Daft Punk" in q.reveal_detail
+    )
 
-    # Album questions pick the album's top non-mystery song
+    # Album questions pick the album's top non-mystery song and mask prompt/track
     assert m83_album.track is not None and m83_album.track.uri == "spotify:track:m83-wait"
-    assert m83_album.spoiler_shield is False
+    assert m83_album.spoiler_shield is True
+    assert m83_album.prompt == "Listen closely — this track is from whose #1 Album of 2026?"
+    assert m83_album.subtitle == "Album & track masked until reveal."
     assert dp_album.track is not None and dp_album.track.uri == "spotify:track:dp-ic"
-    assert dp_album.spoiler_shield is False
+    assert dp_album.spoiler_shield is True
 
     # Artist questions run after album targets and avoid duplicating either Mystery or Album tracks
     assert m83_artist.track is not None and m83_artist.track.uri == "spotify:track:m83-reunion"
+    assert m83_artist.spoiler_shield is True
     assert dp_artist.track is not None and dp_artist.track.uri == "spotify:track:dp-om"
+    assert dp_artist.spoiler_shield is True
 
     assert 'album:"Hurry Up, We\'re Dreaming" artist:"M83"' in searched
     assert 'album:"Random Access Memories"' in searched
