@@ -3,6 +3,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import secrets
+import time
+from collections import OrderedDict
 from typing import Any
 from urllib.parse import urlencode
 
@@ -63,14 +65,36 @@ class SpotifyClient:
         redirect_uri: str,
         client_secret: str = "",
         transport: httpx.AsyncBaseTransport | None = None,
+        search_cache_ttl_seconds: float = 300.0,
+        search_cache_max_entries: int = 500,
     ) -> None:
         self._client_id = client_id
         self._redirect_uri = redirect_uri
         self._client_secret = client_secret
         self._transport = transport
+        self._client: httpx.AsyncClient | None = None
+        self._search_cache_ttl = search_cache_ttl_seconds
+        self._search_cache_max = search_cache_max_entries
+        self._search_cache: OrderedDict[tuple[str, int], tuple[float, list[TrackRef]]] = (
+            OrderedDict()
+        )
 
     def _http(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(timeout=15.0, transport=self._transport)
+        if self._client is None or self._client.is_closed:
+            timeout = httpx.Timeout(10.0, connect=5.0)
+            if self._transport is not None:
+                self._client = httpx.AsyncClient(timeout=timeout, transport=self._transport)
+            else:
+                self._client = httpx.AsyncClient(
+                    timeout=timeout,
+                    limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+                )
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+        self._client = None
 
     def build_authorize_url(self, state: str, code_challenge: str) -> str:
         params = {
@@ -94,11 +118,11 @@ class SpotifyClient:
         }
         if self._client_secret:
             data["client_secret"] = self._client_secret
-        async with self._http() as client:
-            resp = await client.post(f"{SPOTIFY_ACCOUNTS_BASE}/api/token", data=data)
-            if resp.status_code >= 400:
-                raise SpotifyAPIError(resp.status_code, f"Token exchange failed: {resp.text}")
-            return resp.json()
+        client = self._http()
+        resp = await client.post(f"{SPOTIFY_ACCOUNTS_BASE}/api/token", data=data)
+        if resp.status_code >= 400:
+            raise SpotifyAPIError(resp.status_code, f"Token exchange failed: {resp.text}")
+        return resp.json()
 
     async def refresh_access_token(self, refresh_token: str) -> dict[str, Any]:
         data = {
@@ -108,80 +132,80 @@ class SpotifyClient:
         }
         if self._client_secret:
             data["client_secret"] = self._client_secret
-        async with self._http() as client:
-            resp = await client.post(f"{SPOTIFY_ACCOUNTS_BASE}/api/token", data=data)
-            if resp.status_code >= 400:
-                raise SpotifyAPIError(resp.status_code, f"Token refresh failed: {resp.text}")
-            return resp.json()
+        client = self._http()
+        resp = await client.post(f"{SPOTIFY_ACCOUNTS_BASE}/api/token", data=data)
+        if resp.status_code >= 400:
+            raise SpotifyAPIError(resp.status_code, f"Token refresh failed: {resp.text}")
+        return resp.json()
 
     async def get_current_user(self, access_token: str) -> dict[str, Any]:
-        async with self._http() as client:
-            resp = await client.get(
-                f"{SPOTIFY_API_BASE}/me",
-                headers={"Authorization": f"Bearer {access_token}"},
-            )
-            if resp.status_code >= 400:
-                raise SpotifyAPIError(resp.status_code, f"Profile fetch failed: {resp.text}")
-            return resp.json()
+        client = self._http()
+        resp = await client.get(
+            f"{SPOTIFY_API_BASE}/me",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        if resp.status_code >= 400:
+            raise SpotifyAPIError(resp.status_code, f"Profile fetch failed: {resp.text}")
+        return resp.json()
 
     async def list_user_playlists(self, access_token: str) -> list[dict[str, Any]]:
-        async with self._http() as client:
-            resp = await client.get(
-                f"{SPOTIFY_API_BASE}/me/playlists",
-                params={"limit": 50},
-                headers={"Authorization": f"Bearer {access_token}"},
+        client = self._http()
+        resp = await client.get(
+            f"{SPOTIFY_API_BASE}/me/playlists",
+            params={"limit": 50},
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        if resp.status_code >= 400:
+            raise SpotifyAPIError(resp.status_code, f"Playlists fetch failed: {resp.text}")
+        data = resp.json()
+        items = []
+        for pl in data.get("items") or []:
+            if not pl:
+                continue
+            images = pl.get("images") or []
+            tracks_meta = pl.get("items") or pl.get("tracks") or {}
+            items.append(
+                {
+                    "id": pl["id"],
+                    "name": pl.get("name", "Untitled Playlist"),
+                    "owner": (pl.get("owner") or {}).get("display_name") or "",
+                    "collaborative": bool(pl.get("collaborative", False)),
+                    "track_count": tracks_meta.get("total", 0)
+                    if isinstance(tracks_meta, dict)
+                    else 0,
+                    "image_url": images[0].get("url") if images else None,
+                }
             )
-            if resp.status_code >= 400:
-                raise SpotifyAPIError(resp.status_code, f"Playlists fetch failed: {resp.text}")
-            data = resp.json()
-            items = []
-            for pl in data.get("items") or []:
-                if not pl:
-                    continue
-                images = pl.get("images") or []
-                tracks_meta = pl.get("items") or pl.get("tracks") or {}
-                items.append(
-                    {
-                        "id": pl["id"],
-                        "name": pl.get("name", "Untitled Playlist"),
-                        "owner": (pl.get("owner") or {}).get("display_name") or "",
-                        "collaborative": bool(pl.get("collaborative", False)),
-                        "track_count": tracks_meta.get("total", 0)
-                        if isinstance(tracks_meta, dict)
-                        else 0,
-                        "image_url": images[0].get("url") if images else None,
-                    }
-                )
-            return items
+        return items
 
     async def get_playlist_items(self, access_token: str, playlist_id: str) -> list[TrackRef]:
         # Feb 2026 Spotify Web API uses /playlists/{id}/items (not deprecated /tracks)
         tracks: list[TrackRef] = []
         url: str | None = f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/items"
         params: dict[str, Any] | None = {"limit": 50}
-        async with self._http() as client:
-            while url and len(tracks) < 200:
-                resp = await client.get(
-                    url,
-                    params=params,
-                    headers={"Authorization": f"Bearer {access_token}"},
+        client = self._http()
+        while url and len(tracks) < 200:
+            resp = await client.get(
+                url,
+                params=params,
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            if resp.status_code >= 400:
+                raise SpotifyAPIError(
+                    resp.status_code, f"Playlist items fetch failed: {resp.text}"
                 )
-                if resp.status_code >= 400:
-                    raise SpotifyAPIError(
-                        resp.status_code, f"Playlist items fetch failed: {resp.text}"
-                    )
-                payload = resp.json()
-                for entry in payload.get("items") or []:
-                    if not entry:
-                        continue
-                    # Support both Feb 2026 `item` key and legacy `track` key
-                    raw_track = entry.get("item") or entry.get("track")
-                    if raw_track and raw_track.get("type", "track") == "track":
-                        ref = _extract_track(raw_track)
-                        if ref:
-                            tracks.append(ref)
-                url = payload.get("next")
-                params = None
+            payload = resp.json()
+            for entry in payload.get("items") or []:
+                if not entry:
+                    continue
+                # Support both Feb 2026 `item` key and legacy `track` key
+                raw_track = entry.get("item") or entry.get("track")
+                if raw_track and raw_track.get("type", "track") == "track":
+                    ref = _extract_track(raw_track)
+                    if ref:
+                        tracks.append(ref)
+            url = payload.get("next")
+            params = None
         return tracks
 
     async def search_tracks(
@@ -189,18 +213,35 @@ class SpotifyClient:
     ) -> list[TrackRef]:
         # 2026 Spotify Search API requires limit <= 10
         safe_limit = max(1, min(limit, 10))
-        async with self._http() as client:
-            resp = await client.get(
-                f"{SPOTIFY_API_BASE}/search",
-                params={"q": query, "type": "track", "limit": safe_limit},
-                headers={"Authorization": f"Bearer {access_token}"},
-            )
-            if resp.status_code >= 400:
-                raise SpotifyAPIError(resp.status_code, f"Track search failed: {resp.text}")
-            data = resp.json()
-            results: list[TrackRef] = []
-            for raw in (data.get("tracks") or {}).get("items") or []:
-                ref = _extract_track(raw)
-                if ref:
-                    results.append(ref)
-            return results
+        cache_key = (query.strip().lower(), safe_limit)
+        if self._search_cache_ttl > 0 and self._search_cache_max > 0:
+            cached = self._search_cache.get(cache_key)
+            if cached is not None:
+                cached_at, cached_tracks = cached
+                if time.monotonic() - cached_at < self._search_cache_ttl:
+                    self._search_cache.move_to_end(cache_key)
+                    return list(cached_tracks)
+                del self._search_cache[cache_key]
+
+        client = self._http()
+        resp = await client.get(
+            f"{SPOTIFY_API_BASE}/search",
+            params={"q": query, "type": "track", "limit": safe_limit},
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        if resp.status_code >= 400:
+            raise SpotifyAPIError(resp.status_code, f"Track search failed: {resp.text}")
+        data = resp.json()
+        results: list[TrackRef] = []
+        for raw in (data.get("tracks") or {}).get("items") or []:
+            ref = _extract_track(raw)
+            if ref:
+                results.append(ref)
+
+        if self._search_cache_ttl > 0 and self._search_cache_max > 0:
+            self._search_cache[cache_key] = (time.monotonic(), list(results))
+            self._search_cache.move_to_end(cache_key)
+            while len(self._search_cache) > self._search_cache_max:
+                self._search_cache.popitem(last=False)
+
+        return results

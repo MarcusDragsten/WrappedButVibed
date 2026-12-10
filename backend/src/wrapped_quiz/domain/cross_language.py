@@ -743,9 +743,12 @@ def _canonicalize_location(raw: str) -> tuple[tuple[str, ...], bool]:
     return tuple(canon_parts), used_no
 
 
-def _match_location(raw_a: str, raw_b: str) -> BilingualMatchKind | None:
-    parts_a, used_no_a = _canonicalize_location(raw_a)
-    parts_b, used_no_b = _canonicalize_location(raw_b)
+def _match_location_parts(
+    parts_a: tuple[str, ...],
+    used_no_a: bool,
+    parts_b: tuple[str, ...],
+    used_no_b: bool,
+) -> BilingualMatchKind | None:
     if not parts_a or not parts_b:
         return None
 
@@ -802,14 +805,14 @@ def _extract_bilingual_tokens(raw: str, *, normalize_time: bool) -> tuple[set[st
     return content, times, used_no
 
 
-def _match_layer_b(field_name: str, raw_a: str, raw_b: str) -> BilingualMatchKind | None:
-    if field_name not in _LAYER_B_FIELDS:
-        return None
-
-    normalize_time = field_name in {"listening_place", "year_as_book"}
-    tokens_a, times_a, has_no_a = _extract_bilingual_tokens(raw_a, normalize_time=normalize_time)
-    tokens_b, times_b, has_no_b = _extract_bilingual_tokens(raw_b, normalize_time=normalize_time)
-
+def _match_layer_b_tokens(
+    tokens_a: set[str],
+    times_a: set[str],
+    has_no_a: bool,
+    tokens_b: set[str],
+    times_b: set[str],
+    has_no_b: bool,
+) -> BilingualMatchKind | None:
     # Layer B only bridges across languages (one Norwegian side, one English side).
     if has_no_a == has_no_b:
         return None
@@ -830,35 +833,111 @@ def _match_layer_b(field_name: str, raw_a: str, raw_b: str) -> BilingualMatchKin
     return None
 
 
+class BilingualFieldMatcher:
+    """Memoizes per-value lookups so pairwise checks stay O(N * M) instead of O(N^2 * M)."""
+
+    def __init__(self, field_name: str, near_dup_fn: Callable[[str, str], bool]) -> None:
+        self._field_name = field_name
+        self._near_dup_fn = near_dup_fn
+        self._index = _ALIAS_INDEXES.get(field_name)
+        self._normalize_time = field_name in {"listening_place", "year_as_book"}
+        self._alias_cache: dict[str, tuple[int, AliasSide] | None] = {}
+        self._exact_cache: dict[str, tuple[int, AliasSide] | None] = {}
+        self._genre_cache: dict[str, tuple[str, bool]] = {}
+        self._location_cache: dict[str, tuple[tuple[str, ...], bool]] = {}
+        self._tokens_cache: dict[str, tuple[set[str], set[str], bool]] = {}
+
+    def _lookup_alias(self, raw: str) -> tuple[int, AliasSide] | None:
+        assert self._index is not None
+        if raw not in self._alias_cache:
+            self._alias_cache[raw] = self._index.lookup(raw, self._near_dup_fn)
+        return self._alias_cache[raw]
+
+    def _lookup_exact(self, raw: str) -> tuple[int, AliasSide] | None:
+        assert self._index is not None
+        if raw not in self._exact_cache:
+            self._exact_cache[raw] = self._index.lookup_exact(raw)
+        return self._exact_cache[raw]
+
+    def _canonical_genre(self, raw: str) -> tuple[str, bool]:
+        if raw not in self._genre_cache:
+            self._genre_cache[raw] = _canonicalize_genre(raw)
+        return self._genre_cache[raw]
+
+    def _canonical_location(self, raw: str) -> tuple[tuple[str, ...], bool]:
+        if raw not in self._location_cache:
+            self._location_cache[raw] = _canonicalize_location(raw)
+        return self._location_cache[raw]
+
+    def _bilingual_tokens(self, raw: str) -> tuple[set[str], set[str], bool]:
+        if raw not in self._tokens_cache:
+            self._tokens_cache[raw] = _extract_bilingual_tokens(
+                raw, normalize_time=self._normalize_time
+            )
+        return self._tokens_cache[raw]
+
+    def are_distinct(self, raw_a: str, raw_b: str) -> bool:
+        if self._index is not None:
+            hit_a = self._lookup_exact(raw_a)
+            hit_b = self._lookup_exact(raw_b)
+            if hit_a is not None and hit_b is not None and hit_a[0] != hit_b[0]:
+                return True
+
+        if self._field_name == "audio_twin_location":
+            parts_a, _ = self._canonical_location(raw_a)
+            parts_b, _ = self._canonical_location(raw_b)
+            if len(parts_a) == 2 and len(parts_b) == 2:
+                city_same = parts_a[0] == parts_b[0] or self._near_dup_fn(parts_a[0], parts_b[0])
+                country_same = parts_a[1] == parts_b[1] or self._near_dup_fn(
+                    parts_a[1], parts_b[1]
+                )
+                if not (city_same and country_same):
+                    return True
+            elif (
+                len(parts_a) == 1
+                and len(parts_b) == 1
+                and parts_a[0] != parts_b[0]
+                and parts_a[0] in _KNOWN_COUNTRIES
+                and parts_b[0] in _KNOWN_COUNTRIES
+            ):
+                return True
+
+        return False
+
+    def match(self, raw_a: str, raw_b: str) -> BilingualMatchKind | None:
+        if self._field_name == "audio_twin_location":
+            parts_a, used_no_a = self._canonical_location(raw_a)
+            parts_b, used_no_b = self._canonical_location(raw_b)
+            return _match_location_parts(parts_a, used_no_a, parts_b, used_no_b)
+
+        if self._index is not None:
+            hit_a = self._lookup_alias(raw_a)
+            hit_b = self._lookup_alias(raw_b)
+            if hit_a is not None and hit_b is not None:
+                if hit_a[0] == hit_b[0]:
+                    return "cross_language" if hit_a[1] != hit_b[1] else "alias"
+                # If both matched distinct groups exactly, don't fall through to Layer B.
+                if self._lookup_exact(raw_a) is not None and self._lookup_exact(raw_b) is not None:
+                    return None
+
+        if self._field_name == "top_genres":
+            canon_a, used_no_a = self._canonical_genre(raw_a)
+            canon_b, used_no_b = self._canonical_genre(raw_b)
+            if canon_a and canon_a == canon_b:
+                return "cross_language" if used_no_a != used_no_b else "alias"
+
+        if self._field_name not in _LAYER_B_FIELDS:
+            return None
+        tokens_a, times_a, has_no_a = self._bilingual_tokens(raw_a)
+        tokens_b, times_b, has_no_b = self._bilingual_tokens(raw_b)
+        return _match_layer_b_tokens(tokens_a, times_a, has_no_a, tokens_b, times_b, has_no_b)
+
+
 def are_distinct_known_values(
     field_name: str, raw_a: str, raw_b: str, near_dup_fn: Callable[[str, str], bool]
 ) -> bool:
     """Prevent same-language fuzzy matching from collapsing distinct known concepts."""
-    index = _ALIAS_INDEXES.get(field_name)
-    if index is not None:
-        hit_a = index.lookup_exact(raw_a)
-        hit_b = index.lookup_exact(raw_b)
-        if hit_a is not None and hit_b is not None and hit_a[0] != hit_b[0]:
-            return True
-
-    if field_name == "audio_twin_location":
-        parts_a, _ = _canonicalize_location(raw_a)
-        parts_b, _ = _canonicalize_location(raw_b)
-        if len(parts_a) == 2 and len(parts_b) == 2:
-            city_same = parts_a[0] == parts_b[0] or near_dup_fn(parts_a[0], parts_b[0])
-            country_same = parts_a[1] == parts_b[1] or near_dup_fn(parts_a[1], parts_b[1])
-            if not (city_same and country_same):
-                return True
-        elif (
-            len(parts_a) == 1
-            and len(parts_b) == 1
-            and parts_a[0] != parts_b[0]
-            and parts_a[0] in _KNOWN_COUNTRIES
-            and parts_b[0] in _KNOWN_COUNTRIES
-        ):
-            return True
-
-    return False
+    return BilingualFieldMatcher(field_name, near_dup_fn).are_distinct(raw_a, raw_b)
 
 
 def match_bilingual_or_alias(
@@ -868,24 +947,4 @@ def match_bilingual_or_alias(
     near_dup_fn: Callable[[str, str], bool],
 ) -> BilingualMatchKind | None:
     """Return 'cross_language', 'alias', or None for two raw field values."""
-    if field_name == "audio_twin_location":
-        return _match_location(raw_a, raw_b)
-
-    index = _ALIAS_INDEXES.get(field_name)
-    if index is not None:
-        hit_a = index.lookup(raw_a, near_dup_fn)
-        hit_b = index.lookup(raw_b, near_dup_fn)
-        if hit_a is not None and hit_b is not None:
-            if hit_a[0] == hit_b[0]:
-                return "cross_language" if hit_a[1] != hit_b[1] else "alias"
-            # If both matched distinct groups exactly, don't fall through to Layer B.
-            if index.lookup_exact(raw_a) is not None and index.lookup_exact(raw_b) is not None:
-                return None
-
-    if field_name == "top_genres":
-        canon_a, used_no_a = _canonicalize_genre(raw_a)
-        canon_b, used_no_b = _canonicalize_genre(raw_b)
-        if canon_a and canon_a == canon_b:
-            return "cross_language" if used_no_a != used_no_b else "alias"
-
-    return _match_layer_b(field_name, raw_a, raw_b)
+    return BilingualFieldMatcher(field_name, near_dup_fn).match(raw_a, raw_b)

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import time
 from pathlib import Path
 
 import pytest
@@ -661,4 +663,170 @@ async def test_unify_cross_language_cluster_end_to_end() -> None:
 
     after = await service.audit_submissions("q1", "h1")
     assert after.fuzzy_clusters == []
+
+
+def test_fuzzy_clusters_20_submissions_fast_and_accurate() -> None:
+    places = [
+        "Bakpå en scooter kl. 00.51",
+        "The back of a scooter at 12:51am",
+        "Last videobutikk på jorden",
+        "The last video store on earth",
+        "Et åpent jorde uten dekning",
+        "En båt mellom noen øyer",
+        "En fest på takterrassen",
+        "En konsert med bass som rister i marg og bein",
+        "En T-baneplattform ved midnatt",
+        "Et dansegulv med herlig kaos",
+        "Et gatemarked etter mørkets frembrudd",
+        "Et loft med noe ukjent som bevegde seg rett bak deg",
+        "Passasjersetet",
+    ]
+    subs = [
+        WrappedSubmission(
+            id=f"s{i}",
+            quiz_id="q1",
+            nickname=f"Player{i}",
+            top_artists=[
+                "Kendrik Lamar" if i == 1 else f"Artist {i}",
+                "Kendrick Lamar" if i == 0 else f"Band {i}B",
+                f"Singer {i}C",
+                f"Group {i}D",
+                f"Duo {i}E",
+            ],
+            top_songs=[
+                f"Song {i} - Artist {i}",
+                f"Track {i}B - Band {i}B",
+                f"Tune {i}C - Singer {i}C",
+            ],
+            top_genres=[
+                "Norsk pop" if i == 0 else ("Norwegian Pop" if i == 1 else f"Genre {i}A"),
+                f"Subgenre {i}B",
+                f"Style {i}C",
+                f"Wave {i}D",
+                f"Core {i}E",
+            ],
+            top_album=f"Album {i} - Artist {i}",
+            listening_place=places[i % len(places)],
+            sound_status="Singel" if i == 0 else ("Single" if i == 1 else "Married"),
+            audio_twin_location="København, Danmark"
+            if i == 0
+            else ("Copenhagen, Denmark" if i == 1 else f"City{i}, Country{i}"),
+        )
+        for i in range(20)
+    ]
+
+    started = time.perf_counter()
+    clusters = find_fuzzy_clusters(subs)
+    elapsed = time.perf_counter() - started
+
+    assert elapsed < 0.25, f"20-submission fuzzy clustering took {elapsed:.3f}s"
+    grouped_by_field: dict[str, list[set[str]]] = {}
+    for c in clusters:
+        grouped_by_field.setdefault(c.field, []).append({v.value for v in c.variants})
+
+    assert {"Kendrick Lamar", "Kendrik Lamar"} in grouped_by_field["top_artists"]
+    assert {"Norsk pop", "Norwegian Pop"} in grouped_by_field["top_genres"]
+    assert {"Singel", "Single"} in grouped_by_field["sound_status"]
+    assert {"København, Danmark", "Copenhagen, Denmark"} in grouped_by_field[
+        "audio_twin_location"
+    ]
+    assert {"Bakpå en scooter kl. 00.51", "The back of a scooter at 12:51am"} in grouped_by_field[
+        "listening_place"
+    ]
+    assert {"Last videobutikk på jorden", "The last video store on earth"} in grouped_by_field[
+        "listening_place"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_audit_submissions_batching_auth_short_circuit_and_deadline() -> None:
+    subs = [
+        WrappedSubmission(
+            id="s1",
+            quiz_id="q1",
+            nickname="Alice",
+            top_songs=["Midnight City - M83"],
+            top_artists=["Kendrick Lamar"],
+        ),
+        WrappedSubmission(
+            id="s2",
+            quiz_id="q1",
+            nickname="Bob",
+            top_songs=["Espresso - Sabrina Carpenter"],
+            top_artists=["Kendrik Lamar"],
+        ),
+        WrappedSubmission(
+            id="s3",
+            quiz_id="q1",
+            nickname="Cara",
+            top_songs=["Blinding Lights - The Weeknd"],
+            top_artists=["The Weeknd"],
+        ),
+    ]
+    service = QuizService(
+        _InMemoryQuizRepo(_make_quiz()),  # type: ignore[arg-type]
+        _InMemorySubmissionRepo(subs),  # type: ignore[arg-type]
+        _DummyQuestionRepo(),  # type: ignore[arg-type]
+    )
+
+    # 1) submission_ids scopes Spotify verification to only requested submissions.
+    seen_queries: list[str] = []
+
+    async def ok_search(query: str) -> list[TrackRef]:
+        seen_queries.append(query)
+        if "midnight" in query.lower():
+            return [TrackRef(uri="spotify:track:m83", name="Midnight City", artist="M83")]
+        if "kendrick" in query.lower():
+            return [TrackRef(uri="spotify:track:kl", name="HUMBLE.", artist="Kendrick Lamar")]
+        return []
+
+    scoped = await service.audit_submissions(
+        "q1",
+        "h1",
+        track_searcher=ok_search,
+        verify_spotify=True,
+        submission_ids=["s1"],
+    )
+    assert {c.submission_id for c in scoped.spotify_checks} == {"s1"}
+    assert all("espresso" not in q.lower() and "blinding" not in q.lower() for q in seen_queries)
+    # Local fuzzy clusters still cover all submissions.
+    assert len(scoped.fuzzy_clusters) == 1
+
+    # 2) 401/403 short-circuits immediately without marking rate_limited.
+    auth_calls = 0
+
+    async def unauthorized_search(query: str) -> list[TrackRef]:
+        nonlocal auth_calls
+        auth_calls += 1
+        raise SpotifyAPIError(401, "Expired token")
+
+    auth_report = await service.audit_submissions(
+        "q1",
+        "h1",
+        track_searcher=unauthorized_search,
+        verify_spotify=True,
+    )
+    assert auth_report.rate_limited is False
+    assert auth_calls == 1
+
+    # 3) Time budget cuts off slow lookups cleanly and keeps partial results.
+    async def slow_search(query: str) -> list[TrackRef]:
+        if "midnight" in query.lower():
+            return [TrackRef(uri="spotify:track:m83", name="Midnight City", artist="M83")]
+        await asyncio.sleep(1.0)
+        return [TrackRef(uri="spotify:track:slow", name="Slow", artist="Artist")]
+
+    t0 = time.perf_counter()
+    partial = await service.audit_submissions(
+        "q1",
+        "h1",
+        track_searcher=slow_search,
+        verify_spotify=True,
+        deadline_seconds=0.05,
+    )
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 0.5
+    assert partial.matched_count >= 1
+    assert partial.unmatched_count >= 1
+
 

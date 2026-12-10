@@ -6,10 +6,7 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Literal
 
-from wrapped_quiz.domain.cross_language import (
-    are_distinct_known_values,
-    match_bilingual_or_alias,
-)
+from wrapped_quiz.domain.cross_language import BilingualFieldMatcher
 from wrapped_quiz.domain.entities import TrackRef, WrappedSubmission
 from wrapped_quiz.domain.quiz_generator import (
     _album_matches,
@@ -131,40 +128,53 @@ def is_near_duplicate(norm_a: str, norm_b: str) -> bool:
     min_len = min(len(norm_a), len(norm_b))
     if min_len < 4:
         return False
-    if _differs_only_in_digits(norm_a, norm_b):
-        return False
 
     compact_a = norm_a.replace(" ", "")
     compact_b = norm_b.replace(" ", "")
     if compact_a == compact_b and len(compact_a) >= 4:
-        return True
+        return not _differs_only_in_digits(norm_a, norm_b)
 
     max_len = max(len(norm_a), len(norm_b))
     if max_len - min_len > max(3, int(max_len * 0.25)):
         return False
 
+    # Same upper bound as SequenceMatcher.quick_ratio(), skipping __chain_b() for non-matches.
+    matches = 0
+    for ch in set(norm_a):
+        cb = norm_b.count(ch)
+        if cb:
+            ca = norm_a.count(ch)
+            matches += ca if ca < cb else cb
+    if (2.0 * matches) / (len(norm_a) + len(norm_b)) < 0.75:
+        return False
+
     ratio = SequenceMatcher(None, norm_a, norm_b).ratio()
-    dist = _levenshtein(norm_a, norm_b)
-
     if min_len == 4:
-        return dist <= 1 and ratio >= 0.82
-    if ratio >= 0.82:
-        return True
-    if min_len >= 6 and dist <= 2 and ratio >= 0.75:
-        return True
-    return min_len >= 5 and dist <= 1 and ratio >= 0.80
+        if ratio < 0.82 or _levenshtein(norm_a, norm_b) > 1:
+            return False
+    elif ratio < 0.82:
+        if ratio < 0.75:
+            return False
+        dist = _levenshtein(norm_a, norm_b)
+        if not ((min_len >= 6 and dist <= 2) or (min_len >= 5 and dist <= 1 and ratio >= 0.80)):
+            return False
+
+    return not _differs_only_in_digits(norm_a, norm_b)
 
 
-def _pair_values_similar(raw_a: str, raw_b: str) -> bool:
-    title_a, artist_a = parse_album_input(raw_a)
-    title_b, artist_b = parse_album_input(raw_b)
-    if artist_a and artist_b:
-        nt_a, nt_b = _norm(title_a), _norm(title_b)
-        na_a, na_b = _norm(artist_a), _norm(artist_b)
+def _parsed_pair_similar(
+    nk_a: str,
+    parsed_a: tuple[str, str] | None,
+    nk_b: str,
+    parsed_b: tuple[str, str] | None,
+) -> bool:
+    if parsed_a is not None and parsed_b is not None:
+        nt_a, na_a = parsed_a
+        nt_b, na_b = parsed_b
         title_ok = nt_a == nt_b or is_near_duplicate(nt_a, nt_b)
         artist_ok = na_a == na_b or is_near_duplicate(na_a, na_b)
         return title_ok and artist_ok and (nt_a != nt_b or na_a != na_b)
-    return is_near_duplicate(_norm(raw_a), _norm(raw_b))
+    return is_near_duplicate(nk_a, nk_b)
 
 
 def _canonical_sort_key(variant: FuzzyVariant) -> tuple[int, int, int, str]:
@@ -221,13 +231,18 @@ def find_fuzzy_clusters(submissions: list[WrappedSubmission]) -> list[FuzzyClust
         adj: dict[str, set[str]] = defaultdict(set)
         edge_kinds: dict[tuple[str, str], Literal["cross_language", "near_duplicate"]] = {}
         is_pair_field = field_name in _PAIR_FIELDS
+        bilingual = BilingualFieldMatcher(field_name, is_near_duplicate)
+        parsed_by_norm: dict[str, tuple[str, str] | None] = {}
+        if is_pair_field:
+            for nk, rep in rep_by_norm.items():
+                title, artist = parse_album_input(rep)
+                parsed_by_norm[nk] = (_norm(title), _norm(artist)) if artist else None
+
         for i, nk_a in enumerate(norm_keys):
             rep_a = rep_by_norm[nk_a]
             for nk_b in norm_keys[i + 1 :]:
                 rep_b = rep_by_norm[nk_b]
-                bilingual_kind = match_bilingual_or_alias(
-                    field_name, rep_a, rep_b, is_near_duplicate
-                )
+                bilingual_kind = bilingual.match(rep_a, rep_b)
                 if bilingual_kind == "cross_language":
                     adj[nk_a].add(nk_b)
                     adj[nk_b].add(nk_a)
@@ -240,10 +255,10 @@ def find_fuzzy_clusters(submissions: list[WrappedSubmission]) -> list[FuzzyClust
                     edge_kinds[(nk_a, nk_b)] = "near_duplicate"
                     edge_kinds[(nk_b, nk_a)] = "near_duplicate"
                     continue
-                if are_distinct_known_values(field_name, rep_a, rep_b, is_near_duplicate):
+                if bilingual.are_distinct(rep_a, rep_b):
                     continue
                 similar = (
-                    _pair_values_similar(rep_a, rep_b)
+                    _parsed_pair_similar(nk_a, parsed_by_norm[nk_a], nk_b, parsed_by_norm[nk_b])
                     if is_pair_field
                     else is_near_duplicate(nk_a, nk_b)
                 )

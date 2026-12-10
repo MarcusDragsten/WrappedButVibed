@@ -13,6 +13,7 @@ import type {
   SpotifyCheckItem,
   SubmissionAuditReport,
 } from '../types/models';
+import type { SpotifyAuditProgress } from '../utils/submissionAudit';
 
 const FIELD_LABELS: Record<string, string> = {
   top_artists: 'Top Artists',
@@ -42,6 +43,8 @@ interface Props {
   report: SubmissionAuditReport | null;
   runId: number;
   loading: boolean;
+  spotifyProgress: SpotifyAuditProgress | null;
+  spotifyError: string | null;
   busyKey: string | null;
   spotifyConfigured: boolean;
   onRerun: () => void;
@@ -63,6 +66,8 @@ export function SubmissionAuditPanel({
   report,
   runId,
   loading,
+  spotifyProgress,
+  spotifyError,
   busyKey,
   spotifyConfigured,
   onRerun,
@@ -82,7 +87,10 @@ export function SubmissionAuditPanel({
     }
     setCanonicalInputs(defaults);
     setFilter(
-      report.spelling_diff_count + report.unmatched_count > 0 ? 'attention' : 'all'
+      report.spotify_connected ||
+        report.spelling_diff_count + report.unmatched_count > 0
+        ? 'attention'
+        : 'all'
     );
     // Reset defaults only on a fresh audit run so single-item fixes preserve user filter/edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -326,6 +334,37 @@ export function SubmissionAuditPanel({
               </div>
             ) : (
               <>
+                {spotifyProgress && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="flex items-center gap-2 rounded-lg border border-[#1ED760]/40 bg-[#14171A] px-4 py-2.5 text-xs text-[#B3BDB8]"
+                  >
+                    <RefreshCw
+                      className="h-3.5 w-3.5 shrink-0 animate-spin text-[#1ED760]"
+                      aria-hidden="true"
+                    />
+                    <span className="tabular-nums-mono">
+                      Checking Spotify ({spotifyProgress.checked} / {spotifyProgress.total}{' '}
+                      submissions)...
+                    </span>
+                  </div>
+                )}
+
+                {spotifyError && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 rounded-lg border border-[#E84545]/60 bg-[#14171A] px-4 py-2.5 text-xs text-[#F5B82E]"
+                  >
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-[#E84545]" aria-hidden="true" />
+                    <span>
+                      Spotify verification stopped early ({spotifyError}). Local typo checks and
+                      any Spotify matches already fetched are shown below — click Re-run Check to
+                      retry.
+                    </span>
+                  </div>
+                )}
+
                 {report.rate_limited && (
                   <div
                     role="status"
@@ -340,9 +379,11 @@ export function SubmissionAuditPanel({
                 )}
 
                 {report.spotify_checks.length === 0 ? (
-                  <p className="text-sm text-[#8B9690]">
-                    No song, album, or artist entries found to verify yet.
-                  </p>
+                  spotifyProgress || spotifyError ? null : (
+                    <p className="text-sm text-[#8B9690]">
+                      No song, album, or artist entries found to verify yet.
+                    </p>
+                  )
                 ) : (
                   <>
                     <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter Spotify checks">

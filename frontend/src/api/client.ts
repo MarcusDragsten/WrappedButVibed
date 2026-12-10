@@ -163,14 +163,19 @@ export const api = {
     request<{ deleted: number }>(`/api/quizzes/${quizId}/submissions`, {
       method: 'DELETE',
     }),
-  auditSubmissions: (quizId: string, verifySpotify?: boolean) =>
-    request<SubmissionAuditReport>(`/api/quizzes/${quizId}/submissions/audit`, {
+  auditSubmissions: (
+    quizId: string,
+    opts?: { verifySpotify?: boolean; submissionIds?: string[] }
+  ) => {
+    const body: Record<string, unknown> = {};
+    if (opts?.verifySpotify !== undefined) body.verify_spotify = opts.verifySpotify;
+    if (opts?.submissionIds !== undefined) body.submission_ids = opts.submissionIds;
+    return request<SubmissionAuditReport>(`/api/quizzes/${quizId}/submissions/audit`, {
       method: 'POST',
       headers: jsonHeaders,
-      body: JSON.stringify(
-        verifySpotify === undefined ? {} : { verify_spotify: verifySpotify }
-      ),
-    }),
+      body: JSON.stringify(body),
+    });
+  },
   unifySubmissions: (quizId: string, payload: UnifySubmissionsPayload) =>
     request<UnifySubmissionsResponse>(`/api/quizzes/${quizId}/submissions/unify`, {
       method: 'POST',

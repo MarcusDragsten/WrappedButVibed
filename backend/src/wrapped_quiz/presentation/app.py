@@ -32,8 +32,11 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await app.state.db.create_tables()
-        yield
-        await app.state.db.dispose()
+        try:
+            yield
+        finally:
+            await app.state.spotify.aclose()
+            await app.state.db.dispose()
 
     app = FastAPI(title="WrappedButVibed API", version="0.1.0", lifespan=lifespan)
 
