@@ -60,6 +60,8 @@ test('SubmissionAuditPanel exposes fuzzy unify, Spotify verify filters, progress
   assert.match(src, /No typos or near-duplicates detected/);
   assert.match(src, /top_podcast:\s*'Top Podcast'/);
   assert.match(src, /year_as_book:\s*'Your Year as a Book'/);
+  assert.match(src, /lg:table-fixed/);
+  assert.match(src, /whitespace-nowrap[^>]*>\s*\{isBusy \? 'Applying\.\.\.' : 'Use Spotify spelling'\}/);
 });
 
 test('runBatchedSubmissionAudit runs local check first, then batches Spotify checks and merges counts', async () => {

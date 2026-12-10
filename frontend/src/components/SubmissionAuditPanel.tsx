@@ -423,14 +423,16 @@ export function SubmissionAuditPanel({
                       </div>
                     ) : (
                       <div className="overflow-x-auto rounded-lg border border-[#2A3137] bg-[#14171A]">
-                        <table className="w-full text-left text-xs">
+                        <table className="w-full text-left text-xs lg:table-fixed">
                           <thead className="border-b border-[#2A3137] text-[#8B9690]">
                             <tr>
-                              <th className="px-3 py-2">Player</th>
-                              <th className="px-3 py-2">Field</th>
-                              <th className="px-3 py-2">Entered</th>
-                              <th className="px-3 py-2">Spotify Match</th>
-                              <th className="px-3 py-2 text-right">Action</th>
+                              <th className="px-3 py-2 lg:w-[13%]">Player</th>
+                              <th className="px-3 py-2 lg:w-[12%]">Field</th>
+                              <th className="px-3 py-2 lg:w-[21%]">Entered</th>
+                              <th className="px-3 py-2 lg:w-[32%]">Spotify Match</th>
+                              <th className="px-3 py-2 text-right whitespace-nowrap lg:w-[22%]">
+                                Action
+                              </th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#2A3137]">
@@ -439,18 +441,20 @@ export function SubmissionAuditPanel({
                               const isBusy = busyKey === key;
                               return (
                                 <tr key={key} className="hover:bg-[#1D2226]/50">
-                                  <td className="px-3 py-2.5 font-semibold text-[#F5F7F5]">
+                                  <td className="px-3 py-2.5 font-semibold text-[#F5F7F5] break-words">
                                     {item.nickname}
                                   </td>
                                   <td className="px-3 py-2.5">
-                                    <span className="rounded bg-[#0B0D0E] border border-[#2A3137] px-2 py-0.5 text-[#B3BDB8]">
+                                    <span className="inline-block whitespace-nowrap rounded bg-[#0B0D0E] border border-[#2A3137] px-2 py-0.5 text-[#B3BDB8]">
                                       {SPOTIFY_FIELD_LABELS[item.field] ?? item.field}
                                     </span>
                                   </td>
-                                  <td className="px-3 py-2.5 text-[#F5F7F5]">{item.raw_value}</td>
-                                  <td className="px-3 py-2.5">
+                                  <td className="max-w-[14rem] px-3 py-2.5 text-[#F5F7F5] break-words">
+                                    {item.raw_value}
+                                  </td>
+                                  <td className="max-w-[18rem] px-3 py-2.5">
                                     {item.matched_track ? (
-                                      <div className="flex items-center gap-2">
+                                      <div className="flex min-w-0 items-center gap-2">
                                         {item.matched_track.album_image_url ? (
                                           <img
                                             src={item.matched_track.album_image_url}
@@ -462,8 +466,8 @@ export function SubmissionAuditPanel({
                                             <Music className="h-3.5 w-3.5" aria-hidden="true" />
                                           </div>
                                         )}
-                                        <div className="min-w-0">
-                                          <p className="truncate font-semibold text-[#F5F7F5]">
+                                        <div className="min-w-0 flex-1">
+                                          <p className="break-words font-semibold text-[#F5F7F5]">
                                             {item.field === 'top_album' &&
                                             item.matched_track.album_name
                                               ? item.matched_track.album_name
@@ -486,19 +490,22 @@ export function SubmissionAuditPanel({
                                       </span>
                                     )}
                                   </td>
-                                  <td className="px-3 py-2.5 text-right">
+                                  <td className="px-3 py-2.5 text-right align-middle">
                                     {item.status === 'spelling_diff' && item.suggested_value ? (
-                                      <div className="inline-flex flex-col items-end gap-1">
+                                      <div className="inline-flex max-w-full flex-col items-end gap-1">
                                         <button
                                           type="button"
                                           disabled={isBusy}
                                           onClick={() => onApplySpotifySpelling(item)}
                                           title={`Replace with "${item.suggested_value}"`}
-                                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1ED760] px-2.5 py-1.5 text-xs font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-40"
+                                          className="inline-flex whitespace-nowrap items-center gap-1.5 rounded-lg bg-[#1ED760] px-2.5 py-1.5 text-xs font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-40"
                                         >
                                           {isBusy ? 'Applying...' : 'Use Spotify spelling'}
                                         </button>
-                                        <span className="max-w-56 truncate text-[11px] text-[#8B9690]">
+                                        <span
+                                          title={item.suggested_value}
+                                          className="max-w-44 truncate text-[11px] text-[#8B9690]"
+                                        >
                                           &rarr; {item.suggested_value}
                                         </span>
                                       </div>
@@ -506,13 +513,13 @@ export function SubmissionAuditPanel({
                                       <button
                                         type="button"
                                         onClick={() => onEditSubmission(item.submission_id)}
-                                        className="inline-flex items-center gap-1 rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-2.5 py-1.5 text-xs font-semibold text-[#F5F7F5] hover:border-[#F5B82E]"
+                                        className="inline-flex whitespace-nowrap items-center gap-1 rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-2.5 py-1.5 text-xs font-semibold text-[#F5F7F5] hover:border-[#F5B82E]"
                                       >
                                         <Pencil className="h-3 w-3" aria-hidden="true" />
                                         Edit submission
                                       </button>
                                     ) : (
-                                      <span className="inline-flex items-center gap-1 text-[#1ED760]">
+                                      <span className="inline-flex whitespace-nowrap items-center gap-1 text-[#1ED760]">
                                         <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                                         OK
                                       </span>

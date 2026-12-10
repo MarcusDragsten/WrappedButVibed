@@ -439,20 +439,29 @@ def match_spotify_candidate(
         if matched is not None:
             return matched
         album_title, artist_hint = parse_album_input(raw_value)
-        nt = _norm(_strip_album_edition(album_title)) or _norm(album_title)
+        raw_nt = _norm(album_title)
+        nt = _norm(_strip_album_edition(album_title)) or raw_nt
+        fallback_matches: list[tuple[int, float, TrackRef]] = []
         for cand in candidates:
             if not cand.album_name:
                 continue
-            cand_album = _norm(_strip_album_edition(cand.album_name)) or _norm(cand.album_name)
+            cand_raw = _norm(cand.album_name)
+            cand_album = _norm(_strip_album_edition(cand.album_name)) or cand_raw
             if not (cand_album == nt or is_near_duplicate(nt, cand_album)):
                 continue
-            if not artist_hint:
-                return cand
-            best_part = _best_artist_part(artist_hint, cand.artist)
-            if _artist_matches(artist_hint, cand.artist) or is_near_duplicate(
-                _norm(artist_hint), _norm(best_part)
-            ):
-                return cand
+            if artist_hint:
+                best_part = _best_artist_part(artist_hint, cand.artist)
+                if not (
+                    _artist_matches(artist_hint, cand.artist)
+                    or is_near_duplicate(_norm(artist_hint), _norm(best_part))
+                ):
+                    continue
+            has_edition = int(cand_raw != cand_album)
+            score = SequenceMatcher(None, raw_nt, cand_raw).ratio()
+            fallback_matches.append((has_edition, -score, cand))
+        if fallback_matches:
+            fallback_matches.sort(key=lambda item: (item[0], item[1]))
+            return fallback_matches[0][2]
         return None
 
     return None

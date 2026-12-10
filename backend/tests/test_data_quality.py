@@ -400,6 +400,83 @@ def test_audit_and_unify_http_endpoints(tmp_path: Path) -> None:
         assert audit_after["fuzzy_clusters"] == []
 
 
+@pytest.mark.asyncio
+async def test_audit_prefers_exact_album_over_deluxe_reissue_and_falls_back_when_needed() -> None:
+    from wrapped_quiz.domain.data_quality import evaluate_spotify_match, match_spotify_candidate
+
+    unaired = TrackRef(
+        uri="spotify:track:hoz-unaired",
+        name="Too Sweet",
+        artist="Hozier",
+        album_name="Unreal Unearth: Unaired",
+    )
+    deluxe = TrackRef(
+        uri="spotify:track:hoz-deluxe",
+        name="Eat Your Young",
+        artist="Hozier",
+        album_name="Unreal Unearth (Deluxe Edition)",
+    )
+    standard = TrackRef(
+        uri="spotify:track:hoz-standard",
+        name="Francesca",
+        artist="Hozier",
+        album_name="Unreal Unearth",
+    )
+
+    # Exact album wins over reissue subtitle and evaluates as matched (no deluxe suggestion)
+    matched = match_spotify_candidate("top_album", "Unreal unearth - Hozier", [unaired, standard])
+    assert matched == standard
+    checked = evaluate_spotify_match(
+        submission_id="s1",
+        nickname="Alice",
+        field="top_album",
+        item_index=None,
+        raw_value="Unreal unearth - Hozier",
+        matched_track=matched,
+    )
+    assert checked.status == "matched"
+    assert checked.suggested_value is None
+
+    # Fuzzy typo fallback also prefers non-deluxe album over edition-tagged album
+    fuzzy_matched = match_spotify_candidate(
+        "top_album", "Unreal Unearthh - Hozier", [deluxe, standard]
+    )
+    assert fuzzy_matched == standard
+
+    # When strict album search only returns a reissue subtitle, fallback search finds exact album
+    subs = [
+        WrappedSubmission(
+            id="s1",
+            quiz_id="q1",
+            nickname="Alice",
+            top_album="Unreal unearth - Hozier",
+        )
+    ]
+    service = QuizService(
+        _InMemoryQuizRepo(_make_quiz()),  # type: ignore[arg-type]
+        _InMemorySubmissionRepo(subs),  # type: ignore[arg-type]
+        _DummyQuestionRepo(),  # type: ignore[arg-type]
+    )
+    queries: list[str] = []
+
+    async def fake_search(query: str) -> list[TrackRef]:
+        queries.append(query)
+        if query.startswith('album:"'):
+            return [unaired]
+        return [unaired, standard]
+
+    report = await service.audit_submissions(
+        "q1",
+        "h1",
+        track_searcher=fake_search,
+        verify_spotify=True,
+    )
+    assert len(queries) == 2
+    assert len(report.spotify_checks) == 1
+    assert report.spotify_checks[0].status == "matched"
+    assert report.spotify_checks[0].matched_track == standard
+
+
 def test_listening_places_live_dataset_matches_only_true_bilingual_pairs() -> None:
     places = [
         "Bakpå en scooter kl. 00.51",
