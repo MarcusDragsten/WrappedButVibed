@@ -21,6 +21,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { QrCodeBox } from '../components/QrCodeBox';
 import { SpotifyTrackPicker } from '../components/SpotifyTrackPicker';
 import { SubmissionAuditPanel } from '../components/SubmissionAuditPanel';
@@ -114,6 +115,11 @@ function maskSpoilerSubtitle(subtitle: string | null | undefined, spoilerShield:
   return subtitle;
 }
 
+type PendingDestructiveAction =
+  | { kind: 'purge' }
+  | { kind: 'delete_submission'; submission: Submission }
+  | { kind: 'delete_question'; question: Question };
+
 export function QuizStudioPage() {
   const { quizId = '' } = useParams();
   const navigate = useNavigate();
@@ -167,6 +173,10 @@ export function QuizStudioPage() {
   const [scoring, setScoring] = useState<ScoringConfig | null>(null);
   const [titleInput, setTitleInput] = useState('');
 
+  // Destructive action confirmation state
+  const [pendingAction, setPendingAction] = useState<PendingDestructiveAction | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
   const loadAll = useCallback(async () => {
     const [me, qz, subs, qs] = await Promise.all([
       api.getAuthMe(),
@@ -216,19 +226,49 @@ export function QuizStudioPage() {
     };
   }, []);
 
-  async function handlePurge() {
-    if (!quiz) return;
-    const res = await api.purgeSubmissions(quiz.id);
-    activeAuditRunRef.current += 1;
-    setSubmissions([]);
-    setExpandedSubIds({});
-    setEditingSubId(null);
-    setAuditReport(null);
-    setAuditOpen(false);
-    setAuditing(false);
-    setAuditSpotifyProgress(null);
-    setAuditSpotifyError(null);
-    setNotice(`Purged ${res.deleted} contestant submission(s) from the database.`);
+  async function handleConfirmDestructiveAction() {
+    if (!quiz || !pendingAction) return;
+    setError('');
+    setConfirmBusy(true);
+    try {
+      if (pendingAction.kind === 'purge') {
+        const res = await api.purgeSubmissions(quiz.id);
+        activeAuditRunRef.current += 1;
+        setSubmissions([]);
+        setExpandedSubIds({});
+        setEditingSubId(null);
+        setAuditReport(null);
+        setAuditOpen(false);
+        setAuditing(false);
+        setAuditSpotifyProgress(null);
+        setAuditSpotifyError(null);
+        setNotice(`Purged ${res.deleted} contestant submission(s) from the database.`);
+      } else if (pendingAction.kind === 'delete_submission') {
+        const { submission } = pendingAction;
+        await api.deleteSubmission(quiz.id, submission.id);
+        setSubmissions((prev) => prev.filter((item) => item.id !== submission.id));
+        setExpandedSubIds((prev) => {
+          const next = { ...prev };
+          delete next[submission.id];
+          return next;
+        });
+        if (editingSubId === submission.id) setEditingSubId(null);
+      } else if (pendingAction.kind === 'delete_question') {
+        const { question } = pendingAction;
+        await api.deleteQuestion(quiz.id, question.id);
+        setQuestions((prev) => prev.filter((item) => item.id !== question.id));
+        if (editingId === question.id) {
+          setEditingId(null);
+          setDraft(null);
+        }
+      }
+      setPendingAction(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Delete failed.');
+      setPendingAction(null);
+    } finally {
+      setConfirmBusy(false);
+    }
   }
 
   function handleCloseAudit() {
@@ -540,12 +580,6 @@ export function QuizStudioPage() {
       next.map((q) => q.id)
     );
     setQuestions(updated);
-  }
-
-  async function deleteQuestion(questionId: string) {
-    if (!quiz) return;
-    await api.deleteQuestion(quiz.id, questionId);
-    setQuestions((prev) => prev.filter((q) => q.id !== questionId));
   }
 
   async function saveScoring(e: FormEvent) {
@@ -875,7 +909,7 @@ export function QuizStudioPage() {
                   {submissions.length > 0 && (
                     <button
                       type="button"
-                      onClick={handlePurge}
+                      onClick={() => setPendingAction({ kind: 'purge' })}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#E84545] px-3 py-2.5 text-sm font-semibold text-[#E84545] hover:bg-[#E84545] hover:text-[#FFFFFF]"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -971,18 +1005,12 @@ export function QuizStudioPage() {
                               <td className="py-3">
                                 <button
                                   type="button"
-                                  onClick={async (e) => {
+                                  onClick={(e) => {
                                     e.stopPropagation();
-                                    await api.deleteSubmission(quiz.id, s.id);
-                                    setSubmissions((prev) =>
-                                      prev.filter((item) => item.id !== s.id)
-                                    );
-                                    setExpandedSubIds((prev) => {
-                                      const next = { ...prev };
-                                      delete next[s.id];
-                                      return next;
+                                    setPendingAction({
+                                      kind: 'delete_submission',
+                                      submission: s,
                                     });
-                                    if (editingSubId === s.id) setEditingSubId(null);
                                   }}
                                   aria-label={`Remove ${s.nickname}`}
                                   className="text-[#8B9690] hover:text-[#E84545]"
@@ -1471,7 +1499,9 @@ export function QuizStudioPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => deleteQuestion(q.id)}
+                          onClick={() =>
+                            setPendingAction({ kind: 'delete_question', question: q })
+                          }
                           aria-label="Delete question"
                           className="rounded-lg border border-[#2A3137] p-2 text-[#8B9690] hover:border-[#E84545] hover:text-[#E84545]"
                         >
@@ -1628,6 +1658,42 @@ export function QuizStudioPage() {
           onClose={() => setPickerOpen(false)}
         />
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingAction)}
+        title={
+          pendingAction?.kind === 'purge'
+            ? `Purge all ${submissions.length} ${submissions.length === 1 ? 'submission' : 'submissions'}?`
+            : pendingAction?.kind === 'delete_submission'
+              ? `Remove ${pendingAction.submission.nickname}'s submission?`
+              : pendingAction?.kind === 'delete_question'
+                ? 'Delete this question?'
+                : ''
+        }
+        description={
+          pendingAction?.kind === 'purge'
+            ? 'All collected contestant Wrapped data for this quiz will be permanently deleted from the database. This action cannot be undone.'
+            : pendingAction?.kind === 'delete_submission'
+              ? 'This permanently deletes their Wrapped entry from the database.'
+              : pendingAction?.kind === 'delete_question'
+                ? 'This permanently removes the question from your quiz deck.'
+                : ''
+        }
+        detail={
+          pendingAction?.kind === 'delete_question' ? pendingAction.question.prompt : undefined
+        }
+        confirmPhrase={pendingAction?.kind === 'purge' ? 'PURGE' : undefined}
+        confirmLabel={
+          pendingAction?.kind === 'purge'
+            ? 'Purge All Submissions'
+            : pendingAction?.kind === 'delete_submission'
+              ? 'Remove Submission'
+              : 'Delete Question'
+        }
+        busy={confirmBusy}
+        onConfirm={handleConfirmDestructiveAction}
+        onCancel={() => setPendingAction(null)}
+      />
     </div>
   );
 }

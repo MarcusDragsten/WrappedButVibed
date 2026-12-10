@@ -437,7 +437,7 @@ def test_generate_questions_auto_searches_spotify_when_connected(tmp_path: Path)
         if request.url.path == "/v1/search":
             q = request.url.params["q"]
             search_calls.append(q)
-            assert int(request.url.params["limit"]) == 5
+            assert int(request.url.params["limit"]) == 10
             if "Midnight City" in q:
                 return httpx.Response(
                     200,

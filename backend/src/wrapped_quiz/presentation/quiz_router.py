@@ -178,7 +178,7 @@ async def audit_submissions(
             access_token = host.spotify_access_token
 
             async def _search_tracks(query: str) -> list[TrackRef]:
-                return await spotify.search_tracks(access_token, query, limit=5)
+                return await spotify.search_tracks(access_token, query, limit=10)
 
             track_searcher = _search_tracks
 
@@ -358,7 +358,7 @@ async def generate_questions(
             access_token = host.spotify_access_token
 
             async def _search_tracks(query: str) -> list[TrackRef]:
-                return await spotify.search_tracks(access_token, query, limit=5)
+                return await spotify.search_tracks(access_token, query, limit=10)
 
             track_searcher = _search_tracks
 

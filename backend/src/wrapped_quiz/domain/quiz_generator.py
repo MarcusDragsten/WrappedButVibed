@@ -80,26 +80,34 @@ def _strip_album_edition(text: str) -> str:
     return stripped.strip()
 
 
-def _album_matches(needle_raw: str, candidate_album: str | None) -> bool:
+def album_match_rank(needle_raw: str, candidate_album: str | None) -> int | None:
     if not needle_raw or not candidate_album:
-        return False
+        return None
     needle_norm = _norm(needle_raw)
     cand_norm = _norm(candidate_album)
     if not needle_norm or not cand_norm:
-        return False
+        return None
     if cand_norm == needle_norm:
-        return True
+        return 0
+    needle_exact_no_the = _strip_leading_the(needle_norm)
+    cand_exact_no_the = _strip_leading_the(cand_norm)
+    if needle_exact_no_the and cand_exact_no_the == needle_exact_no_the:
+        return 0
     needle_base = _norm(_strip_album_edition(needle_raw)) or needle_norm
     cand_base = _norm(_strip_album_edition(candidate_album)) or cand_norm
-    if cand_base == needle_base:
-        return True
     needle_no_the = _strip_leading_the(needle_base)
     cand_no_the = _strip_leading_the(cand_base)
-    if needle_no_the and cand_no_the == needle_no_the:
-        return True
+    if cand_base == needle_base or (needle_no_the and cand_no_the == needle_no_the):
+        return 1 if cand_norm == cand_base else 2
     if len(needle_no_the) >= 4 and _has_phrase(needle_no_the, cand_norm):
-        return True
-    return len(cand_no_the) >= 4 and _has_phrase(cand_no_the, needle_norm)
+        return 3
+    if len(cand_no_the) >= 4 and _has_phrase(cand_no_the, needle_norm):
+        return 3
+    return None
+
+
+def _album_matches(needle_raw: str, candidate_album: str | None) -> bool:
+    return album_match_rank(needle_raw, candidate_album) is not None
 
 
 def _norm(text: str) -> str:
@@ -181,14 +189,15 @@ def _match_album_track(
     album_title, artist_hint = parse_album_input(raw_album)
     if not album_title:
         return None
-    matching = [
-        t
-        for t in tracks
-        if _album_matches(album_title, t.album_name)
-        and (not artist_hint or _artist_matches(artist_hint, t.artist))
-    ]
-    if not matching:
+    ranked: list[tuple[int, TrackRef]] = []
+    for t in tracks:
+        rank = album_match_rank(album_title, t.album_name)
+        if rank is not None and (not artist_hint or _artist_matches(artist_hint, t.artist)):
+            ranked.append((rank, t))
+    if not ranked:
         return None
+    ranked.sort(key=lambda item: item[0])
+    matching = [t for _, t in ranked]
     mystery = mystery_uris or set()
     blocked = (exclude_uris or set()) | mystery
     for t in matching:

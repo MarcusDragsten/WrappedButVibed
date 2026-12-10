@@ -34,6 +34,7 @@ from wrapped_quiz.domain.ports import QuestionRepository, QuizRepository, Submis
 from wrapped_quiz.domain.quiz_generator import (
     QuizGenerator,
     SongTarget,
+    album_match_rank,
     match_album_track,
     match_artist_track,
     match_track,
@@ -491,7 +492,12 @@ class QuizService:
                         else f'album:"{safe_album}"'
                     )
                     results = await _safe_search(strict_query)
-                    if not stop_lookups and match_album_track(raw_query, results) is None:
+                    best_strict = match_album_track(raw_query, results)
+                    has_exact = (
+                        best_strict is not None
+                        and album_match_rank(album_title, best_strict.album_name) == 0
+                    )
+                    if not stop_lookups and not has_exact:
                         fallback_query = (
                             f"{safe_album} {safe_artist}" if safe_artist else safe_album
                         )

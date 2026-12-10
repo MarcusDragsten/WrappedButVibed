@@ -494,8 +494,8 @@ def test_parse_album_input_and_match_album_track() -> None:
     )
     tracks = [wrong_artist, mystery_top, second_hit, third_hit]
 
-    # Preserves candidate order (top song first) and filters by artist + deluxe edition
-    assert match_album_track("Hurry Up, We're Dreaming - M83", tracks) == mystery_top
+    # Prefers exact album title over Deluxe / Remastered editions while filtering by artist
+    assert match_album_track("Hurry Up, We're Dreaming - M83", tracks) == third_hit
     # Never picks a mystery_uris track, even with allow_excluded_fallback=True
     assert (
         match_album_track(
@@ -527,6 +527,64 @@ def test_parse_album_input_and_match_album_track() -> None:
             allow_excluded_fallback=True,
         )
         == second_hit
+    )
+
+
+def test_match_album_track_prefers_exact_over_deluxe_and_reissue_subtitle() -> None:
+    unaired = TrackRef(
+        uri="spotify:track:hoz-too-sweet",
+        name="Too Sweet",
+        artist="Hozier",
+        album_name="Unreal Unearth: Unaired",
+    )
+    deluxe = TrackRef(
+        uri="spotify:track:hoz-deluxe",
+        name="Eat Your Young",
+        artist="Hozier",
+        album_name="Unreal Unearth (Deluxe Edition)",
+    )
+    standard = TrackRef(
+        uri="spotify:track:hoz-francesca",
+        name="Francesca",
+        artist="Hozier",
+        album_name="Unreal Unearth",
+    )
+    standard_second = TrackRef(
+        uri="spotify:track:hoz-deselby",
+        name="De Selby (Part 2)",
+        artist="Hozier",
+        album_name="Unreal Unearth",
+    )
+
+    # Exact album beats reissue subtitle and deluxe even when ranked later in Spotify results
+    assert (
+        match_album_track(
+            "Unreal unearth - Hozier",
+            [unaired, deluxe, standard, standard_second],
+        )
+        == standard
+    )
+    # Edition-stripped base match beats subtitle/phrase match when no exact album is present
+    assert match_album_track("Unreal unearth - Hozier", [unaired, deluxe]) == deluxe
+    # Falls back to reissue subtitle when no exact or edition-stripped match exists
+    assert match_album_track("Unreal unearth - Hozier", [unaired]) == unaired
+
+    # Exact after stripping leading "The " still beats deluxe/reissue
+    dark_deluxe = TrackRef(
+        uri="spotify:track:pf-deluxe",
+        name="Time",
+        artist="Pink Floyd",
+        album_name="The Dark Side of the Moon (50th Anniversary Remastered)",
+    )
+    dark_exact = TrackRef(
+        uri="spotify:track:pf-exact",
+        name="Money",
+        artist="Pink Floyd",
+        album_name="The Dark Side of the Moon",
+    )
+    assert (
+        match_album_track("Dark Side of the Moon - Pink Floyd", [dark_deluxe, dark_exact])
+        == dark_exact
     )
 
 
@@ -598,8 +656,8 @@ def test_top_album_promoted_to_music_pool_and_matches_playlist_without_spoiling(
     assert astrid_album.prompt == 'Whose #1 Album of 2026 was "Hurry Up, We\'re Dreaming" by M83?'
     assert astrid_album.subtitle == "Top Album · M83"
     assert targets[astrid_album.id].kind == "album"
-    # Avoids Mystery Song ("Midnight City"), picks album's next top track ("Wait")
-    assert astrid_album.track is not None and astrid_album.track.uri == "spotify:track:m83-wait"
+    # Avoids Mystery Song ("Midnight City"), prefers exact album track ("Steve McQueen") over Deluxe
+    assert astrid_album.track is not None and astrid_album.track.uri == "spotify:track:m83-steve"
     assert astrid_album.spoiler_shield is False
 
     henrik_album = next(q for q in album_qs if q.subject_nickname == "Henrik")

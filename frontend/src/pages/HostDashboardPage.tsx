@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Disc3, LogOut, Play, Plus, Settings, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import type { AuthState, Quiz } from '../types/models';
 
 export function HostDashboardPage() {
@@ -12,6 +13,8 @@ export function HostDashboardPage() {
   const [displayName, setDisplayName] = useState('Quiz Host');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [quizToDelete, setQuizToDelete] = useState<Quiz | null>(null);
+  const [deletingQuiz, setDeletingQuiz] = useState(false);
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -60,13 +63,19 @@ export function HostDashboardPage() {
     }
   }
 
-  async function handleDeleteQuiz(quizId: string) {
+  async function handleConfirmDeleteQuiz() {
+    if (!quizToDelete) return;
     setError('');
+    setDeletingQuiz(true);
     try {
-      await api.deleteQuiz(quizId);
-      setQuizzes((prev) => prev.filter((q) => q.id !== quizId));
+      await api.deleteQuiz(quizToDelete.id);
+      setQuizzes((prev) => prev.filter((q) => q.id !== quizToDelete.id));
+      setQuizToDelete(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Delete failed.');
+      setQuizToDelete(null);
+    } finally {
+      setDeletingQuiz(false);
     }
   }
 
@@ -289,7 +298,7 @@ export function HostDashboardPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDeleteQuiz(q.id)}
+                    onClick={() => setQuizToDelete(q)}
                     aria-label={`Delete ${q.title}`}
                     className="rounded-lg border border-[#2A3137] p-2.5 text-[#8B9690] hover:border-[#E84545] hover:text-[#E84545]"
                   >
@@ -301,6 +310,17 @@ export function HostDashboardPage() {
           </div>
         )}
       </main>
+
+      <ConfirmDialog
+        open={Boolean(quizToDelete)}
+        title={quizToDelete ? `Delete "${quizToDelete.title}"?` : ''}
+        description="This permanently deletes the quiz, all its submissions, and all its questions. This action cannot be undone."
+        confirmPhrase="DELETE"
+        confirmLabel="Delete Quiz"
+        busy={deletingQuiz}
+        onConfirm={handleConfirmDeleteQuiz}
+        onCancel={() => setQuizToDelete(null)}
+      />
     </div>
   );
 }
