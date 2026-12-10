@@ -5,7 +5,7 @@ import logging
 import secrets
 import time
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -47,6 +47,14 @@ logger = logging.getLogger(__name__)
 
 class TrackSearcher(Protocol):
     async def __call__(self, query: str) -> list[TrackRef]: ...
+
+
+@dataclass(frozen=True)
+class ResolvedMixtapeItem:
+    submission_id: str
+    nickname: str
+    track: TrackRef | None
+    album_image_url: str | None
 
 _SUBMISSION_LIST_FIELDS = ("top_songs", "top_artists", "top_genres")
 _SUBMISSION_STR_FIELDS = (
@@ -181,6 +189,77 @@ class QuizService:
         quiz = await self.get_quiz_for_host(quiz_id, host_id)
         subs = await self._submissions.list_by_quiz(quiz_id)
         return quiz, compute_team_wrapped(subs)
+
+    async def resolve_team_mixtape(
+        self,
+        quiz_id: str,
+        host_id: str,
+        *,
+        track_searcher: TrackSearcher | None = None,
+        submission_ids: list[str] | None = None,
+        resolve_albums: bool = True,
+        deadline_seconds: float = 18.0,
+    ) -> tuple[list[ResolvedMixtapeItem], bool]:
+        await self.get_quiz_for_host(quiz_id, host_id)
+        submissions = await self._submissions.list_by_quiz(quiz_id)
+        if submission_ids is not None:
+            allowed = set(submission_ids)
+            submissions = [s for s in submissions if s.id in allowed]
+
+        if not submissions or track_searcher is None:
+            return [], False
+
+        unique_lookups: dict[tuple[str, str], str] = {}
+        targets: list[tuple[WrappedSubmission, str | None, str | None]] = []
+        for sub in submissions:
+            top_song = (
+                sub.top_songs[0].strip()
+                if sub.top_songs and sub.top_songs[0].strip()
+                else None
+            )
+            top_album = (
+                sub.top_album.strip() if sub.top_album and sub.top_album.strip() else None
+            )
+            if not top_song and not top_album:
+                continue
+            targets.append((sub, top_song, top_album))
+            if top_song:
+                unique_lookups.setdefault(("song", top_song.lower()), top_song)
+            if resolve_albums and top_album:
+                unique_lookups.setdefault(("album", top_album.lower()), top_album)
+
+        if not unique_lookups:
+            return [], False
+
+        cache, rate_limited = await self._run_track_lookups(
+            unique_lookups,
+            track_searcher,
+            deadline_seconds=deadline_seconds,
+        )
+
+        items: list[ResolvedMixtapeItem] = []
+        for sub, top_song, top_album in targets:
+            matched_track: TrackRef | None = None
+            if top_song:
+                candidates = cache.get(("song", top_song.lower())) or []
+                matched_track = match_track(top_song, candidates, fallback_top_result=True)
+
+            album_image_url: str | None = None
+            if resolve_albums and top_album:
+                album_candidates = cache.get(("album", top_album.lower())) or []
+                matched_album = match_album_track(top_album, album_candidates)
+                if matched_album and matched_album.album_image_url:
+                    album_image_url = matched_album.album_image_url
+
+            items.append(
+                ResolvedMixtapeItem(
+                    submission_id=sub.id,
+                    nickname=sub.nickname,
+                    track=matched_track,
+                    album_image_url=album_image_url,
+                )
+            )
+        return items, rate_limited
 
     async def import_submissions(
         self, quiz_id: str, host_id: str, items: list[WrappedSubmission]

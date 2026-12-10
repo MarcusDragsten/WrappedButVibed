@@ -331,3 +331,268 @@ def test_team_wrapped_api_and_ws_quiz_id(tmp_path: Path) -> None:
         asyncio.run(_seed_other_host())
         client.cookies.set(SESSION_COOKIE, "other-host-session")
         assert client.get(f"/api/quizzes/{quiz_id}/team-wrapped").status_code == 403
+
+
+def test_member_compatibilities_shared_anthems_and_mixtape_entries() -> None:
+    submissions = [
+        _sub(
+            "Astrid",
+            top_artists=["The Weeknd", "Daft Punk", "M83"],
+            top_songs=[
+                "Blinding Lights - The Weeknd",
+                "Midnight City - M83",
+                "Instant Crush - Daft Punk",
+            ],
+            top_genres=["Synthpop", "Electronic"],
+            top_album="After Hours (Deluxe Edition) - The Weeknd",
+            top_song_play_count=310,
+        ),
+        _sub(
+            "Henrik",
+            top_artists=["The Weeknd", "M83", "Queen"],
+            top_songs=[
+                "Bohemian Rhapsody - Queen",
+                "Midnight City — M83",  # matches Astrid's slot #2 with em-dash
+            ],
+            top_genres=["Synthpop", "Classic Rock"],
+            top_album="After Hours - The Weeknd",  # matches Astrid after edition stripping
+            top_song_play_count=95,
+        ),
+        _sub(
+            "Nora",
+            top_artists=["Phoebe Bridgers", "The Weeknd"],
+            top_songs=["Motion Sickness - Phoebe Bridgers"],
+            top_genres=["Indie Folk", "Synthpop"],
+            top_album="Punisher - Phoebe Bridgers",
+        ),
+        _sub(
+            "Soren",
+            top_artists=["Kvelertak", "Gojira"],
+            top_songs=["Mjod - Kvelertak"],
+            top_genres=["Metal"],
+            top_album=None,
+        ),
+        _sub("Blank"),  # no top_song or top_album -> excluded from mixtape_entries
+    ]
+
+    stats = compute_team_wrapped(submissions)
+
+    # Shared Anthems Spotlight: slot #2 Midnight City & edition-stripped After Hours
+    assert len(stats.awards.shared_songs) == 1
+    assert stats.awards.shared_songs[0].count == 2
+    assert set(stats.awards.shared_songs[0].nicknames) == {"Astrid", "Henrik"}
+
+    assert len(stats.awards.shared_albums) == 1
+    assert stats.awards.shared_albums[0].count == 2
+    assert set(stats.awards.shared_albums[0].nicknames) == {"Astrid", "Henrik"}
+
+    # Mixtape entries omit completely blank members and capture #1 song + album
+    assert [m.nickname for m in stats.mixtape_entries] == ["Astrid", "Henrik", "Nora", "Soren"]
+    assert stats.mixtape_entries[0].submission_id == "sub-Astrid"
+    assert stats.mixtape_entries[0].top_song == "Blinding Lights - The Weeknd"
+    assert stats.mixtape_entries[0].top_album == "After Hours (Deluxe Edition) - The Weeknd"
+    assert stats.mixtape_entries[0].top_song_play_count == 310
+
+    # Per-member interactive compatibility
+    by_nick = {c.nickname: c for c in stats.member_compatibilities}
+    assert set(by_nick.keys()) == {"Astrid", "Henrik", "Nora", "Soren", "Blank"}
+
+    astrid = by_nick["Astrid"]
+    assert astrid.closest_match is not None
+    assert astrid.closest_match.partner == "Henrik"
+    assert astrid.closest_match.shared_songs == ["Midnight City - M83"]
+    assert astrid.closest_match.shared_album is not None
+    assert [m.partner for m in astrid.top_matches] == ["Henrik", "Nora"]
+    assert astrid.biggest_opposite is not None
+    assert astrid.biggest_opposite.partner == "Soren"
+    assert astrid.biggest_opposite.score == 0
+    assert "Kvelertak" in astrid.biggest_opposite.partner_sample_artists
+
+    # Soren shares nothing with anyone -> closest_match is None
+    assert by_nick["Soren"].closest_match is None
+    assert by_nick["Soren"].top_matches == []
+
+    # 2-person team edge case: when they match, biggest_opposite is None (never duplicates twin)
+    pair_stats = compute_team_wrapped(submissions[:2])
+    pair_by_nick = {c.nickname: c for c in pair_stats.member_compatibilities}
+    assert pair_by_nick["Astrid"].closest_match is not None
+    assert pair_by_nick["Astrid"].closest_match.partner == "Henrik"
+    assert pair_by_nick["Astrid"].biggest_opposite is None
+
+
+def test_team_mixtape_resolve_and_playlist_export_endpoints(tmp_path: Path) -> None:
+    import httpx
+
+    from wrapped_quiz.infrastructure.spotify import SpotifyClient
+
+    playlist_create_status = 201
+    added_uris: list[str] = []
+
+    def spotify_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/search":
+            q = request.url.params.get("q", "")
+            is_album_query = "album:" in q.lower()
+            slug = "midnight" if "midnight" in q.lower() else "other"
+            return httpx.Response(
+                200,
+                json={
+                    "tracks": {
+                        "items": [
+                            {
+                                "uri": f"spotify:track:{slug}",
+                                "name": q,
+                                "artists": [{"name": "M83"}],
+                                "album": {
+                                    "name": "Hurry Up",
+                                    "images": [
+                                        {
+                                            "url": (
+                                                "https://img.example/album.jpg"
+                                                if is_album_query
+                                                else "https://img.example/song.jpg"
+                                            )
+                                        }
+                                    ],
+                                },
+                                "external_urls": {
+                                    "spotify": f"https://open.spotify.com/track/{slug}"
+                                },
+                            }
+                        ]
+                    }
+                },
+            )
+        if request.url.path == "/v1/me/playlists" and request.method == "POST":
+            if playlist_create_status == 403:
+                return httpx.Response(403, json={"error": {"message": "Insufficient client scope"}})
+            return httpx.Response(
+                201,
+                json={
+                    "id": "pl_office_2026",
+                    "name": "Office Mixtape 2026",
+                    "external_urls": {"spotify": "https://open.spotify.com/playlist/pl_office_2026"},
+                },
+            )
+        if request.url.path == "/v1/playlists/pl_office_2026/items" and request.method == "POST":
+            import json as _json
+
+            payload = _json.loads(request.content.decode())
+            added_uris.extend(payload.get("uris", []))
+            return httpx.Response(201, json={"snapshot_id": "snap_1"})
+        return httpx.Response(404, json={"error": "not found"})
+
+    db_file = tmp_path / "mixtape_api.db"
+    cfg = Settings(
+        database_url=f"sqlite+aiosqlite:///{db_file}",
+        app_secret="test-secret-key-for-unit-tests-only",
+        dev_host_passphrase="secret-pass",
+        spotify_client_id="cid-test",
+    )
+    app = create_app(settings=cfg)
+
+    with TestClient(app) as client:
+        # Inject mock-transport Spotify client on app state
+        app.state.spotify = SpotifyClient(
+            client_id="cid-test",
+            redirect_uri="http://127.0.0.1:8000/api/auth/spotify/callback",
+            transport=httpx.MockTransport(spotify_handler),
+        )
+
+        # Dev login without Spotify token -> resolve gracefully reports spotify_connected=False
+        assert (
+            client.post(
+                "/api/auth/dev-login",
+                json={"passphrase": "secret-pass", "display_name": "Host A"},
+            ).status_code
+            == 200
+        )
+        quiz = client.post("/api/quizzes", json={"title": "Office 2026"}).json()
+        quiz_id = quiz["id"]
+        token = quiz["intake_token"]
+
+        s1 = client.post(
+            f"/api/intake/{token}",
+            json={
+                "nickname": "Astrid",
+                "top_songs": ["Midnight City - M83"],
+                "top_album": "Hurry Up - M83",
+                "top_artists": ["M83"],
+            },
+        ).json()
+        assert (
+            client.post(
+                f"/api/intake/{token}",
+                json={
+                    "nickname": "Henrik",
+                    "top_songs": ["Starboy - The Weeknd"],
+                    "top_artists": ["The Weeknd"],
+                },
+            ).status_code
+            == 201
+        )
+
+        offline_res = client.post(
+            f"/api/quizzes/{quiz_id}/team-wrapped/mixtape/resolve",
+            json={"submission_ids": [s1["id"]]},
+        )
+        assert offline_res.status_code == 200
+        assert offline_res.json()["spotify_connected"] is False
+
+        # Attach a live Spotify token to Host A's session
+        from datetime import UTC, datetime, timedelta
+
+        async def _attach_spotify_token() -> None:
+            session_id = client.cookies.get(SESSION_COOKIE)
+            assert session_id is not None
+            async with app.state.db.session_factory() as db_sess:
+                row = await db_sess.get(HostSessionORM, session_id)
+                assert row is not None
+                row.auth_mode = "spotify"
+                row.access_token_enc = app.state.cipher.encrypt("access-tok-1")
+                row.token_expires_at = datetime.now(UTC) + timedelta(hours=1)
+                await db_sess.commit()
+
+        asyncio.run(_attach_spotify_token())
+
+        # Resolve batched mixtape submission
+        res = client.post(
+            f"/api/quizzes/{quiz_id}/team-wrapped/mixtape/resolve",
+            json={"submission_ids": [s1["id"]]},
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["spotify_connected"] is True
+        assert len(body["items"]) == 1
+        assert body["items"][0]["submission_id"] == s1["id"]
+        assert body["items"][0]["track"]["uri"] == "spotify:track:midnight"
+        assert body["items"][0]["album_image_url"] == "https://img.example/album.jpg"
+
+        # 1-click playlist creation with deduplicated URIs
+        pl_res = client.post(
+            f"/api/quizzes/{quiz_id}/team-wrapped/playlist",
+            json={
+                "name": "Office Mixtape 2026",
+                "track_uris": [
+                    "spotify:track:midnight",
+                    "spotify:track:midnight",  # duplicate stripped
+                    "spotify:track:other",
+                ],
+            },
+        )
+        assert pl_res.status_code == 201
+        pl_body = pl_res.json()
+        assert pl_body["playlist_id"] == "pl_office_2026"
+        assert pl_body["track_count"] == 2
+        assert pl_body["external_url"] == "https://open.spotify.com/playlist/pl_office_2026"
+        assert added_uris == ["spotify:track:midnight", "spotify:track:other"]
+
+        # 403 insufficient scope returns needs_reconnect=True
+        playlist_create_status = 403
+        err_res = client.post(
+            f"/api/quizzes/{quiz_id}/team-wrapped/playlist",
+            json={"track_uris": ["spotify:track:midnight"]},
+        )
+        assert err_res.status_code == 403
+        err_body = err_res.json()
+        assert err_body["needs_reconnect"] is True
+        assert "Reconnect Spotify" in err_body["detail"]

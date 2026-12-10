@@ -1,30 +1,45 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
+  AlertCircle,
   ArrowLeft,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Compass,
   Crown,
   Disc3,
+  ExternalLink,
   Flame,
   Globe2,
   HeartHandshake,
   LayoutGrid,
+  ListMusic,
+  Loader2,
   MapPin,
   Music2,
+  Pause,
+  Play,
   Presentation,
+  RefreshCw,
   Repeat2,
   Sparkles,
   Trophy,
+  UserCheck,
   Users,
+  Volume2,
 } from 'lucide-react';
-import { api } from '../api/client';
+import { api, HttpError } from '../api/client';
+import { useSpotifyPlayer } from '../hooks/useSpotifyPlayer';
 import type {
+  CreateTeamPlaylistResponse,
   ExplorerArchetype,
   ExplorerPoint,
   ListeningAgeEntry,
+  MemberCompatibility,
   MinutesRankingEntry,
+  MixtapeEntry,
+  ResolvedMixtapeItem,
   SharedItem,
   SoundStatusSlice,
   TeamWrappedData,
@@ -36,6 +51,12 @@ import {
   layoutListeningAgePoints,
   scaleLinear,
 } from '../utils/teamWrappedCharts';
+import {
+  groupAudioTwinPins,
+  MAP_HEIGHT,
+  MAP_WIDTH,
+  WORLD_LAND_PATHS,
+} from '../utils/worldMapCoords';
 
 type ViewMode = 'deck' | 'overview';
 
@@ -45,7 +66,10 @@ const SLIDES = [
   { id: 'explorer-status', label: 'Explorer & Status' },
   { id: 'awards', label: 'Team Awards' },
   { id: 'world-tour', label: 'World Tour' },
+  { id: 'mixtape', label: 'Office Mixtape' },
 ] as const;
+
+const MIXTAPE_RESOLVE_BATCH_SIZE = 5;
 
 const ARCHETYPE_STYLE: Record<
   ExplorerArchetype,
@@ -1059,6 +1083,354 @@ function SharedLeaderboard({
   );
 }
 
+function SharedAnthemsSpotlight({
+  sharedSongs,
+  sharedAlbums,
+  memberCount,
+}: {
+  sharedSongs: SharedItem[];
+  sharedAlbums: SharedItem[];
+  memberCount: number;
+}) {
+  const hasAny = sharedSongs.length > 0 || sharedAlbums.length > 0;
+
+  return (
+    <div className="rounded-3xl border border-[#1ED760]/25 bg-[#14171A] p-6 sm:p-8 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#1ED760]">
+            <Sparkles className="h-4 w-4" aria-hidden="true" />
+            Shared Anthems Spotlight
+          </div>
+          <h3 className="text-xl font-bold text-[#F5F7F5]">
+            Songs &amp; albums multiple teammates independently picked
+          </h3>
+        </div>
+        {hasAny && (
+          <span className="tabular-nums-mono rounded-full border border-[#1ED760]/35 bg-[#1ED760]/10 px-3 py-1 text-xs font-bold text-[#1ED760]">
+            {sharedSongs.length} {sharedSongs.length === 1 ? 'song' : 'songs'} ·{' '}
+            {sharedAlbums.length} {sharedAlbums.length === 1 ? 'album' : 'albums'}
+          </span>
+        )}
+      </div>
+
+      {!hasAny ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#1ED760]/30 bg-[#0B0D0E]/70 px-6 py-8 text-center">
+          <Disc3 className="h-8 w-8 text-[#1ED760]" aria-hidden="true" />
+          <p className="mt-3 text-lg font-extrabold text-[#F5F7F5]">
+            {memberCount >= 2
+              ? '100% Unique Taste — zero duplicate Top 5 songs or #1 albums!'
+              : 'Waiting for more teammates to spot shared anthems'}
+          </p>
+          <p className="mt-1 max-w-md text-sm text-[#B3BDB8]">
+            {memberCount >= 2
+              ? 'Every single listener brought completely different Top 5 tracks and #1 albums to 2026.'
+              : 'Once at least 2 teammates submit their Top 5 songs and #1 album, shared picks appear here.'}
+          </p>
+        </div>
+      ) : (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-[#8B9690]">
+              <span>Shared Top 5 Songs</span>
+              <span className="tabular-nums-mono text-[#1ED760]">{sharedSongs.length}</span>
+            </div>
+            {sharedSongs.length === 0 ? (
+              <p className="rounded-2xl border border-[#2A3137] bg-[#0B0D0E]/60 p-4 text-sm text-[#8B9690]">
+                100% unique Top 5 songs — no two teammates picked the exact same track.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {sharedSongs.map((item, idx) => (
+                  <div
+                    key={`shared-song-${item.name}-${idx}`}
+                    className="rounded-2xl border border-[#2A3137] bg-[#0B0D0E]/75 p-4 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Music2 className="h-4 w-4 shrink-0 text-[#1ED760]" aria-hidden="true" />
+                        <span className="truncate font-bold text-[#F5F7F5]">{item.name}</span>
+                      </div>
+                      <span className="tabular-nums-mono shrink-0 rounded-full bg-[#1ED760]/15 px-2.5 py-0.5 text-xs font-bold text-[#1ED760]">
+                        {item.count} listeners
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {item.nicknames.map((nick, i) => (
+                        <span
+                          key={`${item.name}-${nick}-${i}`}
+                          className="rounded-md bg-[#1D2226] px-2 py-0.5 text-xs text-[#B3BDB8]"
+                        >
+                          {nick}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-[#8B9690]">
+              <span>Shared #1 Albums</span>
+              <span className="tabular-nums-mono text-[#F5B82E]">{sharedAlbums.length}</span>
+            </div>
+            {sharedAlbums.length === 0 ? (
+              <p className="rounded-2xl border border-[#2A3137] bg-[#0B0D0E]/60 p-4 text-sm text-[#8B9690]">
+                Every teammate crowned a different #1 album this year.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {sharedAlbums.map((item, idx) => (
+                  <div
+                    key={`shared-album-${item.name}-${idx}`}
+                    className="rounded-2xl border border-[#2A3137] bg-[#0B0D0E]/75 p-4 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Disc3 className="h-4 w-4 shrink-0 text-[#F5B82E]" aria-hidden="true" />
+                        <span className="truncate font-bold text-[#F5F7F5]">{item.name}</span>
+                      </div>
+                      <span className="tabular-nums-mono shrink-0 rounded-full bg-[#F5B82E]/15 px-2.5 py-0.5 text-xs font-bold text-[#F5B82E]">
+                        {item.count} listeners
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {item.nicknames.map((nick, i) => (
+                        <span
+                          key={`${item.name}-${nick}-${i}`}
+                          className="rounded-md bg-[#1D2226] px-2 py-0.5 text-xs text-[#B3BDB8]"
+                        >
+                          {nick}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TasteCompatibilityExplorer({
+  compatibilities,
+  defaultNickname,
+}: {
+  compatibilities: MemberCompatibility[];
+  defaultNickname?: string;
+}) {
+  const initialNick =
+    (defaultNickname && compatibilities.some((c) => c.nickname === defaultNickname)
+      ? defaultNickname
+      : compatibilities[0]?.nickname) ?? '';
+  const [selectedNick, setSelectedNick] = useState<string>(initialNick);
+
+  useEffect(() => {
+    if (!compatibilities.some((c) => c.nickname === selectedNick)) {
+      setSelectedNick(initialNick);
+    }
+  }, [compatibilities, initialNick, selectedNick]);
+
+  if (compatibilities.length < 2) {
+    return null;
+  }
+
+  const active =
+    compatibilities.find((c) => c.nickname === selectedNick) ?? compatibilities[0];
+  const closest = active.closest_match;
+  const opposite = active.biggest_opposite;
+  const runnerUps = active.top_matches.slice(1);
+
+  return (
+    <div className="rounded-3xl border border-[#2A3137] bg-[#14171A] p-6 sm:p-8 space-y-6">
+      <div className="space-y-1">
+        <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#38BDF8]">
+          <UserCheck className="h-4 w-4" aria-hidden="true" />
+          Interactive Taste Compatibility
+        </div>
+        <h3 className="text-xl font-bold text-[#F5F7F5]">
+          Pick a teammate to see their musical twin &amp; biggest opposite
+        </h3>
+      </div>
+
+      <div
+        className="flex flex-wrap gap-2"
+        role="group"
+        aria-label="Select a teammate to inspect taste compatibility"
+      >
+        {compatibilities.map((entry) => {
+          const isSelected = entry.nickname === active.nickname;
+          return (
+            <button
+              key={entry.nickname}
+              type="button"
+              aria-pressed={isSelected}
+              onClick={() => setSelectedNick(entry.nickname)}
+              className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                isSelected
+                  ? 'border-[#1ED760] bg-[#1ED760] text-[#071A0D]'
+                  : 'border-[#2A3137] bg-[#0B0D0E] text-[#B3BDB8] hover:border-[#3D474F] hover:text-[#F5F7F5]'
+              }`}
+            >
+              {entry.nickname}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        {/* Closest Musical Twin */}
+        <div className="rounded-2xl border border-[#1ED760]/30 bg-[#0B0D0E]/80 p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-[#1ED760]">
+              {active.nickname}&apos;s Closest Musical Twin
+            </span>
+            {closest && (
+              <span className="tabular-nums-mono rounded-full bg-[#1ED760]/15 px-2.5 py-0.5 text-xs font-bold text-[#1ED760]">
+                Score {closest.score}
+              </span>
+            )}
+          </div>
+
+          {closest ? (
+            <>
+              <div className="text-2xl font-extrabold text-[#F5F7F5]">{closest.partner}</div>
+              <div className="flex flex-wrap gap-2">
+                {closest.shared_songs.map((song) => (
+                  <span
+                    key={`twin-song-${song}`}
+                    className="rounded-full border border-[#1ED760]/40 bg-[#1ED760]/12 px-2.5 py-0.5 text-xs font-semibold text-[#1ED760]"
+                  >
+                    Song: {song}
+                  </span>
+                ))}
+                {closest.shared_artists.map((artist) => (
+                  <span
+                    key={`twin-artist-${artist}`}
+                    className="rounded-full border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-2.5 py-0.5 text-xs font-semibold text-[#38BDF8]"
+                  >
+                    Artist: {artist}
+                  </span>
+                ))}
+                {closest.shared_album && (
+                  <span className="rounded-full border border-[#F5B82E]/40 bg-[#F5B82E]/12 px-2.5 py-0.5 text-xs font-semibold text-[#F5B82E]">
+                    Album: {closest.shared_album}
+                  </span>
+                )}
+                {closest.shared_genres.map((genre) => (
+                  <span
+                    key={`twin-genre-${genre}`}
+                    className="rounded-full border border-[#A855F7]/40 bg-[#A855F7]/12 px-2.5 py-0.5 text-xs font-semibold text-[#A855F7]"
+                  >
+                    Genre: {genre}
+                  </span>
+                ))}
+              </div>
+
+              {runnerUps.length > 0 && (
+                <div className="border-t border-[#2A3137] pt-3 space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#8B9690]">
+                    Also vibing with
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {runnerUps.map((match) => (
+                      <button
+                        key={match.partner}
+                        type="button"
+                        onClick={() => setSelectedNick(match.partner)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#2A3137] bg-[#14171A] px-2.5 py-1 text-xs font-semibold text-[#B3BDB8] hover:border-[#3D474F] hover:text-[#F5F7F5]"
+                      >
+                        <span>{match.partner}</span>
+                        <span className="tabular-nums-mono text-[11px] text-[#1ED760]">
+                          ({match.score})
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="text-sm text-[#B3BDB8]">
+              Zero overlapping artists, songs, genres, or albums with anyone else on the team — a
+              true sonic original!
+            </p>
+          )}
+        </div>
+
+        {/* Biggest Musical Opposite */}
+        <div className="rounded-2xl border border-[#FF6B2B]/30 bg-[#0B0D0E]/80 p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-[#FF6B2B]">
+              {active.nickname}&apos;s Biggest Musical Opposite
+            </span>
+            {opposite && (
+              <span className="tabular-nums-mono rounded-full bg-[#FF6B2B]/15 px-2.5 py-0.5 text-xs font-bold text-[#FF6B2B]">
+                {opposite.score === 0 ? '0 overlap' : `Score ${opposite.score}`}
+              </span>
+            )}
+          </div>
+
+          {opposite ? (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-2xl font-extrabold text-[#F5F7F5]">{opposite.partner}</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedNick(opposite.partner)}
+                  className="text-xs font-semibold text-[#8B9690] hover:text-[#F5F7F5]"
+                >
+                  Inspect →
+                </button>
+              </div>
+              <p className="text-xs text-[#B3BDB8]">
+                {opposite.score === 0
+                  ? 'Completely different musical worlds — zero shared picks.'
+                  : 'Lowest shared taste score across the team.'}
+              </p>
+              {(opposite.partner_sample_artists.length > 0 ||
+                opposite.partner_sample_genres.length > 0) && (
+                <div className="space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#8B9690]">
+                    {opposite.partner}&apos;s contrasting picks
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {opposite.partner_sample_artists.map((artist) => (
+                      <span
+                        key={`opp-artist-${artist}`}
+                        className="rounded-full border border-[#FF6B2B]/35 bg-[#FF6B2B]/10 px-2.5 py-0.5 text-xs font-semibold text-[#F5F7F5]"
+                      >
+                        {artist}
+                      </span>
+                    ))}
+                    {opposite.partner_sample_genres.map((genre) => (
+                      <span
+                        key={`opp-genre-${genre}`}
+                        className="rounded-full border border-[#2A3137] bg-[#14171A] px-2.5 py-0.5 text-xs font-semibold text-[#B3BDB8]"
+                      >
+                        {genre}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="text-sm text-[#8B9690]">
+              Add one more teammate to compare musical opposites beyond your Closest Twin.
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function SlideAwards({ data }: { data: TeamWrappedData }) {
   const { awards } = data;
 
@@ -1089,6 +1461,17 @@ function SlideAwards({ data }: { data: TeamWrappedData }) {
           emptyDetail="Top genre picks will reveal the shared team sound here."
         />
       </div>
+
+      <SharedAnthemsSpotlight
+        sharedSongs={awards.shared_songs}
+        sharedAlbums={awards.shared_albums}
+        memberCount={data.totals.member_count}
+      />
+
+      <TasteCompatibilityExplorer
+        compatibilities={data.member_compatibilities}
+        defaultNickname={awards.musical_soulmates?.pair[0]}
+      />
 
       <div className="grid gap-6 md:grid-cols-2">
         {/* Musical Soulmates */}
@@ -1281,6 +1664,281 @@ function SlideAwards({ data }: { data: TeamWrappedData }) {
   );
 }
 
+function AudioTwinWorldMap({
+  audioTwins,
+}: {
+  audioTwins: TeamWrappedData['locations']['audio_twins'];
+}) {
+  const { pins, unmapped } = useMemo(() => groupAudioTwinPins(audioTwins), [audioTwins]);
+  const [selectedId, setSelectedId] = useState<string | null>(pins[0]?.id ?? null);
+
+  useEffect(() => {
+    if (pins.length === 0) {
+      setSelectedId(null);
+    } else if (!pins.some((p) => p.id === selectedId)) {
+      setSelectedId(pins[0].id);
+    }
+  }, [pins, selectedId]);
+
+  const activePin = pins.find((p) => p.id === selectedId) ?? pins[0] ?? null;
+  const horizontalGridYs = [80, 160, 240, 320, 400];
+  const verticalGridXs = [125, 250, 375, 500, 625, 750, 875];
+  // Equator sits at lat = 0 on the [-60, 85] projection => (85 / 145) * MAP_HEIGHT
+  const equatorY = Math.round((85 / 145) * MAP_HEIGHT);
+
+  return (
+    <div className="space-y-5">
+      {pins.length > 0 && (
+        <div className="space-y-4">
+          <div className="relative overflow-hidden rounded-2xl border border-[#2A3137] bg-[#0B0D0E]">
+            <svg
+              viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
+              role="img"
+              aria-label={`Audio Twin World Map plotting ${pins.length} ${
+                pins.length === 1 ? 'location' : 'locations'
+              } across the globe`}
+              className="block h-auto w-full"
+            >
+              {/* Subtle graticule */}
+              {horizontalGridYs.map((y) => (
+                <line
+                  key={`lat-${y}`}
+                  x1={0}
+                  y1={y}
+                  x2={MAP_WIDTH}
+                  y2={y}
+                  stroke="#151B1F"
+                  strokeWidth="1"
+                />
+              ))}
+              {verticalGridXs.map((x) => (
+                <line
+                  key={`lon-${x}`}
+                  x1={x}
+                  y1={0}
+                  x2={x}
+                  y2={MAP_HEIGHT}
+                  stroke="#151B1F"
+                  strokeWidth="1"
+                />
+              ))}
+              <line
+                x1={0}
+                y1={equatorY}
+                x2={MAP_WIDTH}
+                y2={equatorY}
+                stroke="#1F2930"
+                strokeWidth="1"
+                strokeDasharray="6 6"
+              />
+
+              {/* Dark-mode vector landmasses */}
+              <g>
+                {WORLD_LAND_PATHS.map((pathD, idx) => (
+                  <path
+                    key={`land-${idx}`}
+                    d={pathD}
+                    fill="#1B2329"
+                    stroke="#2E3B44"
+                    strokeWidth="0.95"
+                    strokeLinejoin="round"
+                  />
+                ))}
+              </g>
+
+              {/* Glowing Audio Twin pins */}
+              {pins.map((pin) => {
+                const isSelected = activePin?.id === pin.id;
+                const count = pin.entries.length;
+                const pinColor = isSelected ? '#1ED760' : '#38BDF8';
+                const showLabel = isSelected || pins.length <= 8;
+                const nearRightEdge = pin.x > MAP_WIDTH - 150;
+                const labelX = nearRightEdge ? pin.x - 14 : pin.x + 14;
+                const textAnchor = nearRightEdge ? 'end' : 'start';
+                const labelY = pin.y < 28 ? pin.y + 18 : pin.y - 10;
+
+                return (
+                  <g
+                    key={pin.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${pin.label}: ${pin.entries
+                      .map((e) => e.nickname)
+                      .join(', ')}`}
+                    className="cursor-pointer focus:outline-none"
+                    onMouseEnter={() => setSelectedId(pin.id)}
+                    onFocus={() => setSelectedId(pin.id)}
+                    onClick={() => setSelectedId(pin.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedId(pin.id);
+                      }
+                    }}
+                  >
+                    <circle
+                      cx={pin.x}
+                      cy={pin.y}
+                      r={isSelected ? 19 : 13}
+                      fill={pinColor}
+                      fillOpacity={isSelected ? 0.24 : 0.16}
+                    />
+                    <circle
+                      cx={pin.x}
+                      cy={pin.y}
+                      r={isSelected ? 10 : 7.5}
+                      fill={pinColor}
+                      stroke="#0B0D0E"
+                      strokeWidth="2.2"
+                    />
+                    {count > 1 && (
+                      <text
+                        x={pin.x}
+                        y={pin.y + 3.5}
+                        textAnchor="middle"
+                        fill="#071A0D"
+                        fontSize="10"
+                        fontWeight="800"
+                        fontFamily="var(--font-mono)"
+                      >
+                        {count}
+                      </text>
+                    )}
+                    {showLabel && (
+                      <text
+                        x={labelX}
+                        y={labelY}
+                        textAnchor={textAnchor}
+                        fill={isSelected ? '#F5F7F5' : '#B3BDB8'}
+                        fontSize={isSelected ? '13' : '11.5'}
+                        fontWeight={isSelected ? '700' : '600'}
+                        paintOrder="stroke"
+                        stroke="#0B0D0E"
+                        strokeWidth="3.5"
+                        strokeLinejoin="round"
+                      >
+                        {pin.label}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+
+          {/* Active pin callout card */}
+          {activePin && (
+            <div className="rounded-2xl border border-[#1ED760]/35 bg-[#0B0D0E]/85 p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span
+                    className="h-2.5 w-2.5 rounded-full bg-[#1ED760]"
+                    aria-hidden="true"
+                  />
+                  <span className="text-lg font-extrabold text-[#F5F7F5]">
+                    {activePin.label}
+                  </span>
+                </div>
+                <span className="tabular-nums-mono rounded-full bg-[#1ED760]/15 px-2.5 py-0.5 text-xs font-bold text-[#1ED760]">
+                  {activePin.entries.length}{' '}
+                  {activePin.entries.length === 1 ? 'audio twin' : 'audio twins'}
+                </span>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {activePin.entries.map((entry, idx) => (
+                  <div
+                    key={`${activePin.id}-${entry.nickname}-${idx}`}
+                    className="rounded-xl border border-[#2A3137] bg-[#14171A] p-3.5 space-y-1.5"
+                  >
+                    <div className="text-sm font-bold text-[#F5F7F5]">
+                      {entry.nickname}&apos;s Audio Twin
+                    </div>
+                    {entry.gift_song ? (
+                      <div className="flex items-start gap-2 text-xs text-[#B3BDB8]">
+                        <Music2
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F5B82E]"
+                          aria-hidden="true"
+                        />
+                        <span>Gifted: {entry.gift_song}</span>
+                      </div>
+                    ) : (
+                      <div className="text-xs text-[#8B9690]">No gifted song submitted</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Quick pin switcher pills */}
+          {pins.length > 1 && (
+            <div
+              className="flex flex-wrap gap-2"
+              role="group"
+              aria-label="Audio Twin map destinations"
+            >
+              {pins.map((pin) => {
+                const isSelected = activePin?.id === pin.id;
+                return (
+                  <button
+                    key={`pill-${pin.id}`}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => setSelectedId(pin.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                      isSelected
+                        ? 'border-[#1ED760] bg-[#1ED760]/15 text-[#1ED760]'
+                        : 'border-[#2A3137] bg-[#0B0D0E] text-[#B3BDB8] hover:border-[#3D474F] hover:text-[#F5F7F5]'
+                    }`}
+                  >
+                    <span>{pin.label}</span>
+                    {pin.entries.length > 1 && (
+                      <span className="tabular-nums-mono text-[11px] opacity-80">
+                        ×{pin.entries.length}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Fallback list for unmapped / custom locations so nobody is ever dropped */}
+      {unmapped.length > 0 && (
+        <div className="space-y-3 border-t border-[#2A3137] pt-4">
+          <div className="text-xs font-bold uppercase tracking-wider text-[#8B9690]">
+            {pins.length > 0 ? 'Other / Custom Twin Locations' : 'Audio Twin Destinations'}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {unmapped.map((twin, idx) => (
+              <div
+                key={`unmapped-${twin.nickname}-${twin.location}-${idx}`}
+                className="rounded-2xl border border-[#2A3137] bg-[#0B0D0E]/75 p-4 space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-[#38BDF8]">{twin.location}</span>
+                  <span className="rounded-md bg-[#1D2226] px-2 py-0.5 text-xs font-semibold text-[#F5F7F5]">
+                    {twin.nickname}
+                  </span>
+                </div>
+                {twin.gift_song && (
+                  <div className="flex items-center gap-2 text-xs text-[#B3BDB8]">
+                    <Music2 className="h-3.5 w-3.5 shrink-0 text-[#F5B82E]" aria-hidden="true" />
+                    <span>Gifted: {twin.gift_song}</span>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SlideWorldTour({ data }: { data: TeamWrappedData }) {
   const { listening_places, audio_twins } = data.locations;
   const hasAny = listening_places.length > 0 || audio_twins.length > 0;
@@ -1292,7 +1950,7 @@ function SlideWorldTour({ data }: { data: TeamWrappedData }) {
           Team World Tour
         </p>
         <h2 className="text-3xl font-extrabold sm:text-4xl">
-          Listening Places &amp; Audio Twins around the map
+          Audio Twin World Map &amp; Listening Places
         </h2>
       </div>
 
@@ -1304,7 +1962,29 @@ function SlideWorldTour({ data }: { data: TeamWrappedData }) {
           />
         </div>
       ) : (
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="space-y-6">
+          <div className="rounded-3xl border border-[#2A3137] bg-[#14171A] p-6 sm:p-8 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Globe2 className="h-5 w-5 text-[#38BDF8]" aria-hidden="true" />
+                <h3 className="text-xl font-bold">Audio Twin World Map</h3>
+              </div>
+              <span className="tabular-nums-mono text-xs font-bold text-[#8B9690]">
+                {audio_twins.length} {audio_twins.length === 1 ? 'twin' : 'twins'} · Hover or click
+                any pin
+              </span>
+            </div>
+
+            {audio_twins.length === 0 ? (
+              <EmptyChartState
+                title="No Audio Twins logged"
+                detail="Teammates' Audio Twin cities and gifted songs will pin onto the world map here."
+              />
+            ) : (
+              <AudioTwinWorldMap audioTwins={audio_twins} />
+            )}
+          </div>
+
           <div className="rounded-3xl border border-[#2A3137] bg-[#14171A] p-6 sm:p-8 space-y-5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -1323,7 +2003,7 @@ function SlideWorldTour({ data }: { data: TeamWrappedData }) {
                 detail="Teammates' Listening Place cards appear here."
               />
             ) : (
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {listening_places.map((group) => (
                   <div
                     key={group.location}
@@ -1350,47 +2030,497 @@ function SlideWorldTour({ data }: { data: TeamWrappedData }) {
               </div>
             )}
           </div>
+        </div>
+      )}
+    </section>
+  );
+}
 
-          <div className="rounded-3xl border border-[#2A3137] bg-[#14171A] p-6 sm:p-8 space-y-5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Globe2 className="h-5 w-5 text-[#38BDF8]" aria-hidden="true" />
-                <h3 className="text-xl font-bold">Audio Twin Destinations</h3>
-              </div>
-              <span className="tabular-nums-mono text-xs font-bold text-[#8B9690]">
-                {audio_twins.length} {audio_twins.length === 1 ? 'twin' : 'twins'}
-              </span>
-            </div>
+interface MixtapeSectionProps {
+  quizId: string;
+  quizTitle: string;
+  entries: MixtapeEntry[];
+  resolvedBySubId: Record<string, ResolvedMixtapeItem>;
+  resolvingProgress: { done: number; total: number } | null;
+  rateLimited: boolean;
+  spotifyConnected: boolean;
+  spotifyConfigured: boolean;
+  player: ReturnType<typeof useSpotifyPlayer>;
+  activeTrackUri: string | null;
+  onSelectTrack: (uri: string) => void;
+}
 
-            {audio_twins.length === 0 ? (
-              <EmptyChartState
-                title="No Audio Twins logged"
-                detail="Teammates' Audio Twin cities and gift songs appear here."
-              />
-            ) : (
-              <div className="space-y-3">
-                {audio_twins.map((twin, idx) => (
-                  <div
-                    key={`${twin.nickname}-${twin.location}-${idx}`}
-                    className="rounded-2xl border border-[#2A3137] bg-[#0B0D0E]/75 p-4 space-y-2"
+function SlideOfficeMixtape({
+  quizId,
+  quizTitle,
+  entries,
+  resolvedBySubId,
+  resolvingProgress,
+  rateLimited,
+  spotifyConnected,
+  spotifyConfigured,
+  player,
+  activeTrackUri,
+  onSelectTrack,
+}: MixtapeSectionProps) {
+  const [creatingPlaylist, setCreatingPlaylist] = useState(false);
+  const [createdPlaylist, setCreatedPlaylist] = useState<CreateTeamPlaylistResponse | null>(null);
+  const [playlistError, setPlaylistError] = useState<string>('');
+  const [needsReconnect, setNeedsReconnect] = useState(false);
+
+  const playableUris = useMemo(() => {
+    const seen = new Set<string>();
+    const uris: string[] = [];
+    for (const entry of entries) {
+      const uri = resolvedBySubId[entry.submission_id]?.track?.uri;
+      if (uri && !seen.has(uri)) {
+        seen.add(uri);
+        uris.push(uri);
+      }
+    }
+    return uris;
+  }, [entries, resolvedBySubId]);
+
+  const activeEntry = useMemo(() => {
+    if (!activeTrackUri) return null;
+    for (const entry of entries) {
+      const resolved = resolvedBySubId[entry.submission_id];
+      if (resolved?.track?.uri === activeTrackUri) {
+        return { entry, resolved };
+      }
+    }
+    return null;
+  }, [activeTrackUri, entries, resolvedBySubId]);
+
+  const handleCreatePlaylist = async () => {
+    setCreatingPlaylist(true);
+    setPlaylistError('');
+    setNeedsReconnect(false);
+    try {
+      // Pass already-resolved URIs once background resolution has finished so export is instant.
+      const useResolvedUris = resolvingProgress === null && playableUris.length > 0;
+      const result = await api.createTeamPlaylist(quizId, {
+        name: `${quizTitle} — Office Mixtape 2026`,
+        trackUris: useResolvedUris ? playableUris : undefined,
+      });
+      setCreatedPlaylist(result);
+    } catch (err) {
+      if (err instanceof HttpError) {
+        setPlaylistError(err.message);
+        setNeedsReconnect(err.needsReconnect || err.status === 403 || err.status === 401);
+      } else {
+        setPlaylistError(err instanceof Error ? err.message : 'Could not create playlist.');
+      }
+    } finally {
+      setCreatingPlaylist(false);
+    }
+  };
+
+  return (
+    <section className="space-y-6" aria-label="Office Mixtape 2026">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-1">
+          <p className="text-xs font-bold uppercase tracking-widest text-[#1ED760]">
+            Office Mixtape 2026
+          </p>
+          <h2 className="text-3xl font-extrabold sm:text-4xl">
+            Everyone&apos;s #1 Song &amp; #1 Album on the Big Screen
+          </h2>
+        </div>
+
+        {entries.length > 0 && (
+          <div className="flex flex-wrap items-center gap-3">
+            {spotifyConnected ? (
+              <>
+                {player.status === 'idle' && (
+                  <button
+                    type="button"
+                    onClick={() => void player.activate()}
+                    className="inline-flex items-center gap-2 rounded-xl border border-[#2A3137] bg-[#14171A] px-4 py-2.5 text-xs font-bold text-[#F5F7F5] hover:border-[#3D474F] hover:bg-[#1D2226]"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-bold text-[#38BDF8]">{twin.location}</span>
-                      <span className="rounded-md bg-[#1D2226] px-2.5 py-0.5 text-xs font-semibold text-[#F5F7F5]">
-                        {twin.nickname}&apos;s twin
-                      </span>
+                    <Volume2 className="h-4 w-4 text-[#1ED760]" aria-hidden="true" />
+                    Enable Big-Screen Audio
+                  </button>
+                )}
+                {player.status === 'connecting' && (
+                  <span className="inline-flex items-center gap-2 rounded-xl border border-[#2A3137] bg-[#14171A] px-3.5 py-2 text-xs font-semibold text-[#B3BDB8]">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#1ED760]" aria-hidden="true" />
+                    Connecting Spotify Player…
+                  </span>
+                )}
+                {player.status === 'ready' && (
+                  <div className="inline-flex items-center gap-2.5 rounded-xl border border-[#1ED760]/35 bg-[#1ED760]/10 px-3.5 py-2 text-xs font-bold text-[#1ED760]">
+                    <span className="h-2 w-2 rounded-full bg-[#1ED760]" aria-hidden="true" />
+                    Web Player Ready
+                    <label className="ml-1 inline-flex items-center gap-1.5 text-[#B3BDB8]">
+                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={player.volume}
+                        aria-label="Player volume"
+                        onChange={(e) => void player.setVolume(Number(e.target.value))}
+                        className="w-16 accent-[#1ED760]"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void handleCreatePlaylist()}
+                  disabled={creatingPlaylist}
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#1ED760] px-4 py-2.5 text-xs font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-60"
+                >
+                  {creatingPlaylist ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      Creating Playlist…
+                    </>
+                  ) : (
+                    <>
+                      <ListMusic className="h-4 w-4" aria-hidden="true" />
+                      Create Spotify Playlist
+                    </>
+                  )}
+                </button>
+              </>
+            ) : spotifyConfigured ? (
+              <a
+                href="/api/auth/spotify/login"
+                className="inline-flex items-center gap-2 rounded-xl border border-[#1ED760]/40 bg-[#1ED760]/12 px-4 py-2.5 text-xs font-bold text-[#1ED760] hover:bg-[#1ED760]/20"
+              >
+                <Disc3 className="h-4 w-4" aria-hidden="true" />
+                Connect Spotify for Playback &amp; Playlist Export
+              </a>
+            ) : null}
+          </div>
+        )}
+      </div>
+
+      {/* Status banners: background resolution, player info, playlist result / reconnect */}
+      <div className="space-y-3">
+        {resolvingProgress && (
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#2A3137] bg-[#14171A] px-3.5 py-1.5 text-xs font-semibold text-[#B3BDB8]">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#1ED760]" aria-hidden="true" />
+            Fetching Spotify covers &amp; tracks ({resolvingProgress.done}/{resolvingProgress.total}
+            )…
+          </div>
+        )}
+
+        {rateLimited && (
+          <div className="flex items-center gap-2 rounded-2xl border border-[#F5B82E]/35 bg-[#F5B82E]/10 px-4 py-3 text-xs text-[#F5B82E]">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>
+              Spotify temporarily rate-limited cover lookups — some cards show vinyl placeholders,
+              and you can still open any song on Spotify.
+            </span>
+          </div>
+        )}
+
+        {(player.status === 'non_premium' || player.status === 'error') && player.statusMessage && (
+          <div className="flex items-center gap-2 rounded-2xl border border-[#F5B82E]/35 bg-[#F5B82E]/10 px-4 py-3 text-xs text-[#F5B82E]">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{player.statusMessage}</span>
+          </div>
+        )}
+
+        {activeEntry && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#1ED760]/40 bg-[#14171A] px-4 py-3">
+            <div className="flex min-w-0 items-center gap-3">
+              {activeEntry.resolved.track?.album_image_url ? (
+                <img
+                  src={activeEntry.resolved.track.album_image_url}
+                  alt=""
+                  className="h-11 w-11 rounded-lg object-cover"
+                />
+              ) : (
+                <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-[#0B0D0E] text-[#1ED760]">
+                  <Disc3 className="h-6 w-6" aria-hidden="true" />
+                </div>
+              )}
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#1ED760]">
+                  {player.isPaused ? 'Paused' : 'Now Playing'} · {activeEntry.entry.nickname}&apos;s
+                  #1 Song
+                </div>
+                <div className="truncate text-sm font-bold text-[#F5F7F5]">
+                  {activeEntry.resolved.track?.name ?? activeEntry.entry.top_song}
+                  {activeEntry.resolved.track?.artist && (
+                    <span className="font-normal text-[#B3BDB8]">
+                      {' '}
+                      — {activeEntry.resolved.track.artist}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void player.togglePlay()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1ED760] px-3.5 py-2 text-xs font-bold text-[#071A0D] hover:bg-[#19C255]"
+            >
+              {player.isPaused ? (
+                <>
+                  <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                  Resume
+                </>
+              ) : (
+                <>
+                  <Pause className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                  Pause
+                </>
+              )}
+            </button>
+          </div>
+        )}
+
+        {createdPlaylist && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#1ED760]/40 bg-[#1ED760]/12 px-5 py-4">
+            <div className="flex items-center gap-3">
+              <CheckCircle2 className="h-5 w-5 shrink-0 text-[#1ED760]" aria-hidden="true" />
+              <div>
+                <div className="text-sm font-bold text-[#F5F7F5]">
+                  Created private playlist &ldquo;{createdPlaylist.name}&rdquo;
+                </div>
+                <div className="text-xs text-[#B3BDB8]">
+                  {createdPlaylist.track_count}{' '}
+                  {createdPlaylist.track_count === 1 ? 'track' : 'tracks'} added to your Spotify
+                  account.
+                </div>
+              </div>
+            </div>
+            {createdPlaylist.external_url && (
+              <a
+                href={createdPlaylist.external_url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1ED760] px-4 py-2 text-xs font-bold text-[#071A0D] hover:bg-[#19C255]"
+              >
+                Open Playlist in Spotify
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            )}
+          </div>
+        )}
+
+        {playlistError && (
+          <div
+            className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-5 py-4 ${
+              needsReconnect
+                ? 'border-[#F5B82E]/40 bg-[#F5B82E]/10 text-[#F5B82E]'
+                : 'border-[#E84545]/40 bg-[#E84545]/10 text-[#E84545]'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 text-sm font-medium">
+              <AlertCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
+              <span>{playlistError}</span>
+            </div>
+            {needsReconnect && (
+              <a
+                href="/api/auth/spotify/login"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#F5B82E] px-4 py-2 text-xs font-bold text-[#071A0D] hover:opacity-90"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Reconnect Spotify
+              </a>
+            )}
+          </div>
+        )}
+      </div>
+
+      {entries.length === 0 ? (
+        <div className="rounded-3xl border border-[#2A3137] bg-[#14171A] p-8">
+          <EmptyChartState
+            title="No #1 Songs or #1 Albums yet"
+            detail="Once teammates submit their Top Song or Top Album, the playable Office Mixtape wall will appear here."
+          />
+        </div>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {entries.map((entry) => {
+            const resolved = resolvedBySubId[entry.submission_id];
+            const track = resolved?.track ?? null;
+            const coverUrl = track?.album_image_url ?? resolved?.album_image_url ?? null;
+            const albumThumbUrl =
+              resolved?.album_image_url && resolved.album_image_url !== coverUrl
+                ? resolved.album_image_url
+                : null;
+            const isActiveTrack = Boolean(track?.uri && activeTrackUri === track.uri);
+            const isPlaying = isActiveTrack && !player.isPaused;
+            const canPlayInBrowser =
+              spotifyConnected && Boolean(track?.uri) && player.status !== 'non_premium';
+            const fallbackSearchQuery = [entry.top_song, entry.top_artist]
+              .filter(Boolean)
+              .join(' ');
+            const externalUrl =
+              track?.external_url ??
+              (fallbackSearchQuery
+                ? `https://open.spotify.com/search/${encodeURIComponent(fallbackSearchQuery)}`
+                : null);
+
+            return (
+              <article
+                key={entry.submission_id}
+                className={`group flex flex-col overflow-hidden rounded-2xl border bg-[#14171A] transition-colors ${
+                  isActiveTrack
+                    ? 'border-[#1ED760] shadow-[0_0_28px_rgba(30,215,96,0.18)]'
+                    : 'border-[#2A3137] hover:border-[#3D474F]'
+                }`}
+              >
+                {/* Vinyl sleeve visual */}
+                <div className="relative aspect-square w-full overflow-hidden bg-[#0B0D0E]">
+                  {coverUrl ? (
+                    <img
+                      src={coverUrl}
+                      alt={`${entry.nickname}'s top track artwork`}
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                  ) : (
+                    <div className="relative flex h-full w-full items-center justify-center bg-[#0B0D0E]">
+                      {/* Stylized vinyl disc placeholder */}
+                      <div
+                        className={`relative flex h-40 w-40 items-center justify-center rounded-full border border-[#2A3137] bg-[radial-gradient(circle_at_center,#1ED760_0%,#1ED760_14%,#0B0D0E_15%,#14171A_35%,#0B0D0E_37%,#14171A_56%,#0B0D0E_58%,#1A2024_80%,#0B0D0E_100%)] shadow-inner ${
+                          isPlaying ? 'animate-spin' : ''
+                        }`}
+                        style={isPlaying ? { animationDuration: '6s' } : undefined}
+                      >
+                        <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#1ED760] text-[#071A0D]">
+                          <Disc3 className="h-5 w-5" aria-hidden="true" />
+                        </div>
+                      </div>
                     </div>
-                    {twin.gift_song && (
-                      <div className="flex items-center gap-2 text-xs text-[#B3BDB8]">
-                        <Music2 className="h-3.5 w-3.5 shrink-0 text-[#F5B82E]" aria-hidden="true" />
-                        <span>Gift song: {twin.gift_song}</span>
+                  )}
+
+                  {/* Top badges */}
+                  <div className="pointer-events-none absolute inset-x-3 top-3 flex items-center justify-between gap-2">
+                    <span className="max-w-[70%] truncate rounded-full border border-[#2A3137]/80 bg-[#0B0D0E]/85 px-2.5 py-0.5 text-xs font-bold text-[#F5F7F5] backdrop-blur">
+                      {entry.nickname}
+                    </span>
+                    {entry.top_song_play_count !== null && (
+                      <span className="tabular-nums-mono rounded-full border border-[#1ED760]/40 bg-[#0B0D0E]/85 px-2 py-0.5 text-[11px] font-bold text-[#1ED760] backdrop-blur">
+                        {entry.top_song_play_count.toLocaleString()}×
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Click-to-play overlay button */}
+                  {canPlayInBrowser && track && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectTrack(track.uri)}
+                      aria-label={
+                        isPlaying
+                          ? `Pause ${track.name} (${entry.nickname})`
+                          : `Play ${track.name} (${entry.nickname})`
+                      }
+                      className={`absolute bottom-3 right-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#1ED760] text-[#071A0D] shadow-lg transition-transform hover:scale-105 ${
+                        isActiveTrack
+                          ? 'opacity-100'
+                          : 'opacity-95 sm:opacity-90 sm:group-hover:opacity-100'
+                      }`}
+                    >
+                      {isPlaying ? (
+                        <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
+                      ) : (
+                        <Play className="ml-0.5 h-5 w-5 fill-current" aria-hidden="true" />
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                {/* Track & Album metadata */}
+                <div className="flex flex-1 flex-col justify-between gap-3 p-4">
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#1ED760]">
+                      #1 Song
+                    </div>
+                    <div className="line-clamp-2 text-sm font-bold text-[#F5F7F5]">
+                      {track?.name ?? entry.top_song ?? 'No #1 song listed'}
+                    </div>
+                    {(track?.artist || entry.top_artist) && (
+                      <div className="truncate text-xs text-[#B3BDB8]">
+                        {track?.artist ?? entry.top_artist}
                       </div>
                     )}
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
+
+                  {entry.top_album && (
+                    <div className="flex items-center gap-2 rounded-xl border border-[#2A3137] bg-[#0B0D0E]/75 px-2.5 py-2">
+                      {albumThumbUrl ? (
+                        <img
+                          src={albumThumbUrl}
+                          alt=""
+                          className="h-7 w-7 shrink-0 rounded object-cover"
+                        />
+                      ) : (
+                        <Disc3 className="h-4 w-4 shrink-0 text-[#F5B82E]" aria-hidden="true" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#8B9690]">
+                          #1 Album
+                        </div>
+                        <div className="truncate text-xs font-semibold text-[#F5F7F5]">
+                          {entry.top_album}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    {canPlayInBrowser && track ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectTrack(track.uri)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold ${
+                          isPlaying
+                            ? 'bg-[#1ED760]/15 text-[#1ED760]'
+                            : 'bg-[#1D2226] text-[#F5F7F5] hover:bg-[#2A3137]'
+                        }`}
+                      >
+                        {isPlaying ? (
+                          <>
+                            <Pause className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                            Playing
+                          </>
+                        ) : (
+                          <>
+                            <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                            Play
+                          </>
+                        )}
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-[#8B9690]">
+                        {spotifyConnected
+                          ? resolvingProgress
+                            ? 'Resolving…'
+                            : track
+                              ? 'Open in Spotify'
+                              : 'Track unverified'
+                          : 'Vinyl preview'}
+                      </span>
+                    )}
+
+                    {externalUrl && (
+                      <a
+                        href={externalUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#B3BDB8] hover:text-[#1ED760]"
+                        aria-label={`Open ${entry.nickname}'s top song in Spotify`}
+                      >
+                        Spotify
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
     </section>
@@ -1404,6 +2534,20 @@ export function TeamWrappedPage() {
   const [mode, setMode] = useState<ViewMode>('deck');
   const [slideIndex, setSlideIndex] = useState(0);
 
+  // Spotify connection & Office Mixtape background resolution state
+  const [spotifyConnected, setSpotifyConnected] = useState(false);
+  const [spotifyConfigured, setSpotifyConfigured] = useState(false);
+  const [resolvedMixtape, setResolvedMixtape] = useState<Record<string, ResolvedMixtapeItem>>({});
+  const [resolvingProgress, setResolvingProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
+  const [mixtapeRateLimited, setMixtapeRateLimited] = useState(false);
+
+  const player = useSpotifyPlayer();
+  const [activeTrackUri, setActiveTrackUri] = useState<string | null>(null);
+  const pendingPlayUriRef = useRef<string | null>(null);
+
   useEffect(() => {
     let active = true;
     api
@@ -1414,10 +2558,108 @@ export function TeamWrappedPage() {
       .catch((err: Error) => {
         if (active) setError(err.message);
       });
+
+    api
+      .getAuthMe()
+      .then((auth) => {
+        if (active) {
+          setSpotifyConnected(Boolean(auth.host?.spotify_connected));
+          setSpotifyConfigured(auth.spotify_configured);
+        }
+      })
+      .catch(() => {
+        // Non-blocking: Team Wrapped still works offline/without Spotify auth metadata
+      });
+
     return () => {
       active = false;
     };
   }, [quizId]);
+
+  // Resolve mixtape tracks & album covers in small batches of 5 so Render Free never times out
+  useEffect(() => {
+    if (!data || !spotifyConnected || data.mixtape_entries.length === 0) return;
+
+    const targetIds = data.mixtape_entries
+      .filter((e) => Boolean(e.top_song || e.top_album))
+      .map((e) => e.submission_id);
+    if (targetIds.length === 0) return;
+
+    let active = true;
+    setMixtapeRateLimited(false);
+    setResolvingProgress({ done: 0, total: targetIds.length });
+
+    (async () => {
+      let done = 0;
+      for (let i = 0; i < targetIds.length; i += MIXTAPE_RESOLVE_BATCH_SIZE) {
+        if (!active) return;
+        const batch = targetIds.slice(i, i + MIXTAPE_RESOLVE_BATCH_SIZE);
+        try {
+          const res = await api.resolveTeamMixtape(quizId, batch);
+          if (!active) return;
+          setResolvedMixtape((prev) => {
+            const next = { ...prev };
+            for (const item of res.items) {
+              next[item.submission_id] = item;
+            }
+            return next;
+          });
+          done = Math.min(targetIds.length, done + batch.length);
+          setResolvingProgress({ done, total: targetIds.length });
+          if (res.rate_limited) {
+            setMixtapeRateLimited(true);
+            break;
+          }
+          if (!res.spotify_connected) {
+            setSpotifyConnected(false);
+            break;
+          }
+        } catch {
+          // Stop batching on network/server failure; already-resolved cards stay usable
+          break;
+        }
+      }
+      if (active) {
+        setResolvingProgress(null);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [data, quizId, spotifyConnected]);
+
+  // Auto-start queued track as soon as Web Playback SDK finishes connecting after a click
+  useEffect(() => {
+    if (player.status === 'ready' && player.deviceId && pendingPlayUriRef.current) {
+      const uri = pendingPlayUriRef.current;
+      pendingPlayUriRef.current = null;
+      setActiveTrackUri(uri);
+      void player.playTrack(uri, 0);
+    }
+  }, [player.status, player.deviceId, player.playTrack]);
+
+  const handleSelectMixtapeTrack = useCallback(
+    (uri: string) => {
+      if (player.status === 'ready') {
+        if (activeTrackUri === uri && !player.isPaused) {
+          void player.pause();
+        } else {
+          setActiveTrackUri(uri);
+          void player.playTrack(uri, 0);
+        }
+        return;
+      }
+
+      if (player.status === 'idle') {
+        pendingPlayUriRef.current = uri;
+        void player.activate();
+      } else if (player.status === 'connecting') {
+        pendingPlayUriRef.current = uri;
+      }
+    },
+    [activeTrackUri, player]
+  );
 
   const goPrev = useCallback(() => {
     setSlideIndex((idx) => Math.max(0, idx - 1));
@@ -1480,6 +2722,19 @@ export function TeamWrappedPage() {
   }
 
   const hasSubmissions = data.totals.member_count > 0;
+  const mixtapeProps: MixtapeSectionProps = {
+    quizId,
+    quizTitle: data.quiz_title,
+    entries: data.mixtape_entries,
+    resolvedBySubId: resolvedMixtape,
+    resolvingProgress,
+    rateLimited: mixtapeRateLimited,
+    spotifyConnected,
+    spotifyConfigured,
+    player,
+    activeTrackUri,
+    onSelectTrack: handleSelectMixtapeTrack,
+  };
 
   return (
     <div className="flex min-h-screen flex-col bg-[#0B0D0E] text-[#F5F7F5]">
@@ -1564,9 +2819,10 @@ export function TeamWrappedPage() {
               {slideIndex === 2 && <SlideExplorerAndStatus data={data} />}
               {slideIndex === 3 && <SlideAwards data={data} />}
               {slideIndex === 4 && <SlideWorldTour data={data} />}
+              {slideIndex === 5 && <SlideOfficeMixtape {...mixtapeProps} />}
             </div>
 
-            <footer className="sticky bottom-4 z-10 mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#2A3137] bg-[#14171A]/95 px-4 py-3 backdrop-blur">
+            <footer className="sticky bottom-4 z-10 mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#2A3137] bg-[#14171A]/95 px-4 py-3 backdrop-blur">
               <button
                 type="button"
                 onClick={goPrev}
@@ -1577,7 +2833,7 @@ export function TeamWrappedPage() {
                 Prev
               </button>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {SLIDES.map((slide, idx) => {
                   const active = idx === slideIndex;
                   return (
@@ -1633,6 +2889,7 @@ export function TeamWrappedPage() {
             <SlideExplorerAndStatus data={data} />
             <SlideAwards data={data} />
             <SlideWorldTour data={data} />
+            <SlideOfficeMixtape {...mixtapeProps} />
           </div>
         )}
       </main>

@@ -1,9 +1,11 @@
 import type {
   AuthState,
+  CreateTeamPlaylistResponse,
   ImportPreview,
   Question,
   QuestionMix,
   Quiz,
+  ResolveMixtapeResponse,
   ScoringConfig,
   SpotifyPlaylist,
   Submission,
@@ -15,11 +17,13 @@ import type {
   UnifySubmissionsResponse,
 } from '../types/models';
 
-class HttpError extends Error {
+export class HttpError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  needsReconnect: boolean;
+  constructor(status: number, message: string, needsReconnect = false) {
     super(message);
     this.status = status;
+    this.needsReconnect = needsReconnect;
   }
 }
 
@@ -68,6 +72,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
+    let needsReconnect = false;
     try {
       const body = await res.json();
       if (typeof body.detail === 'string') {
@@ -78,10 +83,13 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
           .filter((m: unknown): m is string => typeof m === 'string');
         if (msgs.length > 0) detail = msgs.join('; ');
       }
+      if (body.needs_reconnect === true) {
+        needsReconnect = true;
+      }
     } catch {
       // keep fallback detail
     }
-    throw new HttpError(res.status, detail);
+    throw new HttpError(res.status, detail, needsReconnect);
   }
   return res.json() as Promise<T>;
 }
@@ -149,6 +157,28 @@ export const api = {
     request<Submission[]>(`/api/quizzes/${quizId}/submissions`),
   getTeamWrapped: (quizId: string) =>
     request<TeamWrappedData>(`/api/quizzes/${quizId}/team-wrapped`),
+  resolveTeamMixtape: (quizId: string, submissionIds?: string[]) =>
+    request<ResolveMixtapeResponse>(`/api/quizzes/${quizId}/team-wrapped/mixtape/resolve`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify(
+        submissionIds !== undefined ? { submission_ids: submissionIds } : {}
+      ),
+    }),
+  createTeamPlaylist: (
+    quizId: string,
+    opts?: { name?: string; description?: string; trackUris?: string[] }
+  ) => {
+    const body: Record<string, unknown> = {};
+    if (opts?.name) body.name = opts.name;
+    if (opts?.description) body.description = opts.description;
+    if (opts?.trackUris && opts.trackUris.length > 0) body.track_uris = opts.trackUris;
+    return request<CreateTeamPlaylistResponse>(`/api/quizzes/${quizId}/team-wrapped/playlist`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify(body),
+    });
+  },
   updateSubmission: (quizId: string, subId: string, payload: SubmissionUpdate) =>
     request<Submission>(`/api/quizzes/${quizId}/submissions/${subId}`, {
       method: 'PATCH',

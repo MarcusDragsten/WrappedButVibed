@@ -121,6 +121,7 @@ async def test_spotify_2026_endpoints_and_search_limit_clamping() -> None:
     auth_url = client.build_authorize_url("state123", challenge)
     assert "code_challenge_method=S256" in auth_url
     assert "streaming" in auth_url
+    assert "playlist-modify-private" in auth_url
     assert len(verifier) >= 43
 
     playlists = await client.list_user_playlists("tok")
@@ -201,6 +202,75 @@ async def test_spotify_client_reuses_http_client_caches_search_and_closes() -> N
     assert client._client is None
     await client.search_tracks("tok", "Another Track", limit=5)
     assert client._client is not None and client._client is not http_instance
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_spotify_create_playlist_and_chunked_add_tracks_with_legacy_fallback() -> None:
+    import json
+
+    requests_log: list[tuple[str, str, int]] = []
+    use_legacy = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/me/playlists" and request.method == "POST":
+            if use_legacy:
+                return httpx.Response(405, json={"error": "method not allowed"})
+            return httpx.Response(
+                201,
+                json={
+                    "id": "pl_new_2026",
+                    "name": "Mixtape",
+                    "external_urls": {"spotify": "https://open.spotify.com/playlist/pl_new_2026"},
+                },
+            )
+        if request.url.path == "/v1/me" and request.method == "GET":
+            return httpx.Response(200, json={"id": "user_42", "display_name": "Host"})
+        if request.url.path == "/v1/users/user_42/playlists" and request.method == "POST":
+            return httpx.Response(
+                201,
+                json={
+                    "id": "pl_legacy_42",
+                    "name": "Mixtape Legacy",
+                    "external_urls": {"spotify": "https://open.spotify.com/playlist/pl_legacy_42"},
+                },
+            )
+        if request.url.path == "/v1/playlists/pl_new_2026/items" and request.method == "POST":
+            uris = json.loads(request.content.decode())["uris"]
+            requests_log.append((request.method, request.url.path, len(uris)))
+            return httpx.Response(201, json={"snapshot_id": "s"})
+        if request.url.path == "/v1/playlists/pl_legacy_42/items" and request.method == "POST":
+            return httpx.Response(404, json={"error": "not found"})
+        if request.url.path == "/v1/playlists/pl_legacy_42/tracks" and request.method == "POST":
+            uris = json.loads(request.content.decode())["uris"]
+            requests_log.append((request.method, request.url.path, len(uris)))
+            return httpx.Response(201, json={"snapshot_id": "s"})
+        return httpx.Response(404, json={"error": "unexpected"})
+
+    client = SpotifyClient(
+        client_id="cid",
+        redirect_uri="http://127.0.0.1:8000/callback",
+        transport=httpx.MockTransport(handler),
+    )
+
+    # 2026 endpoint path + 125 URIs chunked into 100 + 25
+    pl = await client.create_playlist("tok", name="Mixtape", description="Team", public=False)
+    assert pl["id"] == "pl_new_2026"
+    await client.add_tracks_to_playlist(
+        "tok", "pl_new_2026", [f"spotify:track:{i}" for i in range(125)]
+    )
+    assert requests_log == [
+        ("POST", "/v1/playlists/pl_new_2026/items", 100),
+        ("POST", "/v1/playlists/pl_new_2026/items", 25),
+    ]
+
+    # Legacy fallback path when /me/playlists or /items returns 404/405
+    requests_log.clear()
+    use_legacy = True
+    pl_legacy = await client.create_playlist("tok", name="Mixtape Legacy", public=False)
+    assert pl_legacy["id"] == "pl_legacy_42"
+    await client.add_tracks_to_playlist("tok", "pl_legacy_42", ["spotify:track:1"])
+    assert requests_log == [("POST", "/v1/playlists/pl_legacy_42/tracks", 1)]
     await client.aclose()
 
 
