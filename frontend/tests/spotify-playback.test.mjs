@@ -5,7 +5,11 @@ import {
   clampCueSeconds,
   clampSeekPosition,
   CUE_OFFSET_PRESETS_SEC,
+  formatSpotifyPlaybackError,
+  getDeckAlertMessage,
+  playTrackWithTransferRetry,
   spotifyOpenLink,
+  toggleOrPlayTrackAction,
 } from '../src/utils/spotifyPlayback.ts';
 
 test('clampSeekPosition clamps +15s and negative deltas safely within track duration', () => {
@@ -77,4 +81,270 @@ test('QuizStudioPage wires inline cue presets, Play/Stop Preview, fallback, and 
     'utf8'
   );
   assert.match(pickerSrc, /CUE_OFFSET_PRESETS_SEC\.map/);
+});
+
+test('playTrackWithTransferRetry succeeds directly without transfer when first PUT returns 204', async () => {
+  const calls = [];
+  const res = await playTrackWithTransferRetry({
+    accessToken: 'tok-1',
+    deviceId: 'dev-1',
+    uri: 'spotify:track:abc',
+    startMs: 15000,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, method: init?.method, body: init?.body });
+      return new Response(null, { status: 204 });
+    },
+    waitMs: async () => {
+      throw new Error('should not wait on success');
+    },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://api.spotify.com/v1/me/player/play?device_id=dev-1');
+  assert.deepEqual(JSON.parse(calls[0].body), {
+    uris: ['spotify:track:abc'],
+    position_ms: 15000,
+  });
+});
+
+test('playTrackWithTransferRetry transfers playback and retries once on 404 and 502', async () => {
+  for (const initialStatus of [404, 502, 503]) {
+    const calls = [];
+    const waited = [];
+    let attempt = 0;
+
+    const res = await playTrackWithTransferRetry({
+      accessToken: 'tok-2',
+      deviceId: 'dev-xyz',
+      uri: 'spotify:track:track1',
+      startMs: 30000,
+      retryDelayMs: 400,
+      waitMs: async (ms) => {
+        waited.push(ms);
+      },
+      fetchImpl: async (url, init) => {
+        calls.push({ url, method: init?.method, body: init?.body });
+        if (String(url).includes('/me/player/play')) {
+          attempt += 1;
+          if (attempt === 1) {
+            return new Response(
+              JSON.stringify({ error: { status: initialStatus, message: 'Device not found' } }),
+              { status: initialStatus }
+            );
+          }
+          return new Response(null, { status: 204 });
+        }
+        return new Response(null, { status: 204 });
+      },
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.transferred, true);
+    assert.deepEqual(waited, [400]);
+    assert.equal(calls.length, 3);
+    assert.equal(calls[1].url, 'https://api.spotify.com/v1/me/player');
+    assert.deepEqual(JSON.parse(calls[1].body), { device_ids: ['dev-xyz'], play: false });
+    assert.equal(calls[2].url, 'https://api.spotify.com/v1/me/player/play?device_id=dev-xyz');
+  }
+});
+
+test('playTrackWithTransferRetry surfaces Spotify JSON error when retry still fails and skips retry on 401/403', async () => {
+  const retryFail = await playTrackWithTransferRetry({
+    accessToken: 'tok-3',
+    deviceId: 'dev-dead',
+    uri: 'spotify:track:t2',
+    startMs: 0,
+    waitMs: async () => {},
+    fetchImpl: async (url) => {
+      if (String(url).includes('/me/player/play')) {
+        return new Response(
+          JSON.stringify({
+            error: { status: 404, message: 'Player command failed: No active device found', reason: 'NO_ACTIVE_DEVICE' },
+          }),
+          { status: 404 }
+        );
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+  assert.equal(retryFail.ok, false);
+  assert.match(retryFail.errorMessage ?? '', /404/);
+  assert.match(retryFail.errorMessage ?? '', /No active device found/);
+  assert.match(retryFail.errorMessage ?? '', /NO_ACTIVE_DEVICE/);
+
+  let calls401 = 0;
+  const authFail = await playTrackWithTransferRetry({
+    accessToken: 'expired',
+    deviceId: 'dev-1',
+    uri: 'spotify:track:t3',
+    startMs: 0,
+    waitMs: async () => {
+      throw new Error('should not retry 401');
+    },
+    fetchImpl: async () => {
+      calls401 += 1;
+      return new Response(
+        JSON.stringify({ error: { status: 401, message: 'The access token expired' } }),
+        { status: 401 }
+      );
+    },
+  });
+  assert.equal(calls401, 1);
+  assert.equal(authFail.ok, false);
+  assert.match(authFail.errorMessage ?? '', /401/);
+  assert.match(authFail.errorMessage ?? '', /expired/i);
+});
+
+test('toggleOrPlayTrackAction plays track when state is null, URI mismatches, or togglePlay rejects', async () => {
+  const playCalls = [];
+  const playTrack = async (uri, startMs) => {
+    playCalls.push({ uri, startMs });
+    return true;
+  };
+
+  // Null SDK state (e.g. auto-play after countdown failed) -> calls playTrack
+  let toggled = 0;
+  const okNull = await toggleOrPlayTrackAction(
+    {
+      getCurrentState: async () => null,
+      togglePlay: async () => {
+        toggled += 1;
+      },
+    },
+    'spotify:track:round1',
+    15000,
+    playTrack
+  );
+  assert.equal(okNull, true);
+  assert.equal(toggled, 0);
+  assert.deepEqual(playCalls, [{ uri: 'spotify:track:round1', startMs: 15000 }]);
+
+  // Different track loaded (e.g. Edit Question preview track) -> calls playTrack
+  playCalls.length = 0;
+  const okMismatch = await toggleOrPlayTrackAction(
+    {
+      getCurrentState: async () => ({
+        paused: true,
+        track_window: { current_track: { uri: 'spotify:track:previewTrack' } },
+      }),
+      togglePlay: async () => {
+        toggled += 1;
+      },
+    },
+    'spotify:track:round1',
+    20000,
+    playTrack
+  );
+  assert.equal(okMismatch, true);
+  assert.equal(toggled, 0);
+  assert.deepEqual(playCalls, [{ uri: 'spotify:track:round1', startMs: 20000 }]);
+
+  // Exact same track already loaded -> calls togglePlay without re-cueing
+  playCalls.length = 0;
+  const okMatch = await toggleOrPlayTrackAction(
+    {
+      getCurrentState: async () => ({
+        paused: false,
+        track_window: { current_track: { uri: 'spotify:track:round1' } },
+      }),
+      togglePlay: async () => {
+        toggled += 1;
+      },
+    },
+    'spotify:track:round1',
+    20000,
+    playTrack
+  );
+  assert.equal(okMatch, true);
+  assert.equal(toggled, 1);
+  assert.equal(playCalls.length, 0);
+
+  // togglePlay throws -> falls back to playTrack
+  playCalls.length = 0;
+  const okFallback = await toggleOrPlayTrackAction(
+    {
+      getCurrentState: async () => ({
+        paused: true,
+        track_window: { current_track: { uri: 'spotify:track:round1' } },
+      }),
+      togglePlay: async () => {
+        throw new Error('Cannot toggle unloaded player');
+      },
+    },
+    'spotify:track:round1',
+    5000,
+    playTrack
+  );
+  assert.equal(okFallback, true);
+  assert.deepEqual(playCalls, [{ uri: 'spotify:track:round1', startMs: 5000 }]);
+});
+
+test('formatSpotifyPlaybackError and getDeckAlertMessage produce spoiler-safe actionable alerts', () => {
+  const err403 = formatSpotifyPlaybackError(
+    403,
+    JSON.stringify({ error: { message: 'Restriction violated', reason: 'PREMIUM_REQUIRED' } })
+  );
+  assert.match(err403, /403/);
+  assert.match(err403, /Premium/i);
+
+  assert.deepEqual(
+    getDeckAlertMessage({
+      sdkStatus: 'ready',
+      sdkMessage: 'Spotify Web Player ready.',
+      playbackError: 'Spotify playback failed (404): Device not found.',
+    }),
+    {
+      text: 'Spotify playback failed (404): Device not found.',
+      tone: 'error',
+      showReconnect: true,
+    }
+  );
+
+  assert.deepEqual(
+    getDeckAlertMessage({
+      sdkStatus: 'non_premium',
+      sdkMessage: 'Requires Spotify Premium.',
+      playbackError: '',
+    }),
+    {
+      text: 'Requires Spotify Premium.',
+      tone: 'warning',
+      showReconnect: false,
+    }
+  );
+
+  assert.equal(
+    getDeckAlertMessage({
+      sdkStatus: 'ready',
+      sdkMessage: 'Spotify Web Player ready.',
+      playbackError: '',
+    }),
+    null
+  );
+});
+
+test('shared Spotify player keeps device alive on route unmount and surfaces errors + reconnect on deck', () => {
+  const hookSrc = readFileSync(new URL('../src/hooks/useSpotifyPlayer.ts', import.meta.url), 'utf8');
+  assert.match(hookSrc, /useSyncExternalStore/);
+  assert.match(hookSrc, /beforeunload/);
+  assert.match(hookSrc, /\breconnect,/);
+  assert.match(hookSrc, /\bunlockAudio,/);
+  assert.match(hookSrc, /\btoggleOrPlayTrack,/);
+  assert.match(hookSrc, /\bplaybackError:/);
+  assert.match(hookSrc, /\bcurrentTrackUri:/);
+
+  const deckSrc = readFileSync(
+    new URL('../src/components/SpotifyPlayerDeck.tsx', import.meta.url),
+    'utf8'
+  );
+  assert.match(deckSrc, /getDeckAlertMessage/);
+  assert.match(deckSrc, /onReconnect\?\:\s*\(\)\s*=>\s*void/);
+  assert.match(deckSrc, /Reconnect/);
+
+  const hostSrc = readFileSync(new URL('../src/pages/HostGamePage.tsx', import.meta.url), 'utf8');
+  assert.match(hostSrc, /spotifyUnlockAudio\(\)/);
+  assert.match(hostSrc, /spotify\.toggleOrPlayTrack/);
+  assert.match(hostSrc, /onReconnect=\{spotify\.reconnect\}/);
+  assert.match(hostSrc, /playbackError=\{spotify\.playbackError\}/);
 });

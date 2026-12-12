@@ -27,3 +27,209 @@ export function spotifyOpenLink(track: { uri: string; external_url?: string | nu
   }
   return 'https://open.spotify.com';
 }
+
+export function formatSpotifyPlaybackError(status: number, bodyText?: string): string {
+  let detail = '';
+  let reason = '';
+  if (bodyText) {
+    try {
+      const parsed = JSON.parse(bodyText) as {
+        error?: { message?: unknown; reason?: unknown };
+      };
+      if (typeof parsed?.error?.message === 'string') {
+        detail = parsed.error.message.trim();
+      }
+      if (typeof parsed?.error?.reason === 'string') {
+        reason = parsed.error.reason.trim();
+      }
+    } catch {
+      detail = bodyText.trim().slice(0, 140);
+    }
+  }
+
+  const summary =
+    detail && reason && !detail.toUpperCase().includes(reason.toUpperCase())
+      ? `${detail} (${reason})`
+      : detail || reason || 'Request rejected';
+
+  if (status === 401) {
+    return `Spotify playback failed (401): ${summary}. Your Spotify session may have expired — reconnect Spotify in Host Studio.`;
+  }
+  if (status === 403) {
+    if (reason.toUpperCase() === 'PREMIUM_REQUIRED' || /premium/i.test(summary)) {
+      return `Spotify playback failed (403): ${summary}. Spotify Premium is required for in-browser playback.`;
+    }
+    return `Spotify playback failed (403): ${summary}. Your Spotify session or permissions may have expired — reconnect Spotify in Host Studio.`;
+  }
+  if (status === 404) {
+    return `Spotify playback failed (404): ${summary}. Try Reconnect or Open in Spotify.`;
+  }
+  return `Spotify playback failed (${status}): ${summary}.`;
+}
+
+export interface PlayTrackRequestParams {
+  accessToken: string;
+  deviceId: string;
+  uri: string;
+  startMs: number;
+  fetchImpl?: typeof fetch;
+  waitMs?: (ms: number) => Promise<void>;
+  retryDelayMs?: number;
+}
+
+export interface PlayTrackResult {
+  ok: boolean;
+  errorMessage?: string;
+  transferred?: boolean;
+}
+
+async function safeReadResponseText(res: Response): Promise<string> {
+  try {
+    return await res.text();
+  } catch {
+    return '';
+  }
+}
+
+const defaultWaitMs = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+export async function playTrackWithTransferRetry({
+  accessToken,
+  deviceId,
+  uri,
+  startMs,
+  fetchImpl = fetch,
+  waitMs = defaultWaitMs,
+  retryDelayMs = 400,
+}: PlayTrackRequestParams): Promise<PlayTrackResult> {
+  const playUrl = `https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(deviceId)}`;
+  const headers = {
+    Authorization: `Bearer ${accessToken}`,
+    'Content-Type': 'application/json',
+  };
+  const playBody = JSON.stringify({ uris: [uri], position_ms: Math.max(0, Math.round(startMs)) });
+
+  try {
+    const res = await fetchImpl(playUrl, { method: 'PUT', headers, body: playBody });
+    if (res.ok) {
+      return { ok: true };
+    }
+
+    if (res.status === 404 || res.status === 502 || res.status === 503) {
+      // Transfer playback to register/wake this browser device on Spotify Connect, then retry once.
+      try {
+        await fetchImpl('https://api.spotify.com/v1/me/player', {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ device_ids: [deviceId], play: false }),
+        });
+      } catch {
+        // Ignore transfer network error and still attempt the play retry to report its outcome.
+      }
+      await waitMs(retryDelayMs);
+
+      const retryRes = await fetchImpl(playUrl, { method: 'PUT', headers, body: playBody });
+      if (retryRes.ok) {
+        return { ok: true, transferred: true };
+      }
+      const retryText = await safeReadResponseText(retryRes);
+      return {
+        ok: false,
+        transferred: true,
+        errorMessage: formatSpotifyPlaybackError(retryRes.status, retryText),
+      };
+    }
+
+    const bodyText = await safeReadResponseText(res);
+    return {
+      ok: false,
+      errorMessage: formatSpotifyPlaybackError(res.status, bodyText),
+    };
+  } catch {
+    return {
+      ok: false,
+      errorMessage: 'Spotify playback failed: network error. Try Reconnect or Open in Spotify.',
+    };
+  }
+}
+
+export interface ToggleOrPlayPlayerLike {
+  getCurrentState: () => Promise<{
+    paused: boolean;
+    track_window?: { current_track?: { uri?: string | null } | null } | null;
+  } | null>;
+  togglePlay: () => Promise<void>;
+}
+
+export async function toggleOrPlayTrackAction(
+  player: ToggleOrPlayPlayerLike | null,
+  uri: string,
+  startMs: number,
+  playTrack: (uri: string, startMs: number) => Promise<boolean>
+): Promise<boolean> {
+  if (!player) {
+    return playTrack(uri, startMs);
+  }
+  try {
+    const state = await player.getCurrentState();
+    const loadedUri = state?.track_window?.current_track?.uri ?? null;
+    if (!state || loadedUri !== uri) {
+      return playTrack(uri, startMs);
+    }
+    await player.togglePlay();
+    return true;
+  } catch {
+    return playTrack(uri, startMs);
+  }
+}
+
+export interface DeckAlert {
+  text: string;
+  tone: 'error' | 'warning' | 'info';
+  showReconnect: boolean;
+}
+
+export function getDeckAlertMessage({
+  sdkStatus,
+  sdkMessage,
+  playbackError,
+}: {
+  sdkStatus: string;
+  sdkMessage: string;
+  playbackError: string;
+}): DeckAlert | null {
+  if (playbackError) {
+    return {
+      text: playbackError,
+      tone: 'error',
+      showReconnect: sdkStatus === 'ready',
+    };
+  }
+  if (sdkStatus === 'non_premium') {
+    return {
+      text:
+        sdkMessage ||
+        'In-browser Spotify playback requires Spotify Premium. Use the Open in Spotify fallback.',
+      tone: 'warning',
+      showReconnect: false,
+    };
+  }
+  if (sdkStatus === 'error') {
+    return {
+      text: sdkMessage || 'Spotify Web Player disconnected. Click Activate to reconnect.',
+      tone: 'error',
+      showReconnect: false,
+    };
+  }
+  if (sdkStatus === 'connecting') {
+    return {
+      text: sdkMessage || 'Connecting Spotify Web Playback SDK...',
+      tone: 'info',
+      showReconnect: false,
+    };
+  }
+  return null;
+}
