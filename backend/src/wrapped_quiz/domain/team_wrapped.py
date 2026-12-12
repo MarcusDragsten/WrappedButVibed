@@ -8,7 +8,12 @@ from dataclasses import dataclass
 from typing import Literal
 
 from wrapped_quiz.domain.entities import SOUND_STATUS_CHOICES, WrappedSubmission
-from wrapped_quiz.domain.quiz_generator import _strip_album_edition, parse_album_input
+from wrapped_quiz.domain.quiz_generator import (
+    album_key as _album_key,
+)
+from wrapped_quiz.domain.quiz_generator import (
+    song_key as _song_key,
+)
 
 Archetype = Literal[
     "Obsessive Repeater",
@@ -435,19 +440,6 @@ def _compute_sound_statuses(submissions: list[WrappedSubmission]) -> list[SoundS
     ]
     slices.sort(key=lambda s: (-s.count, s.status.lower()))
     return slices
-
-
-def _song_key(raw_song: str) -> str:
-    title, artist = parse_album_input(raw_song)
-    if artist:
-        return f"{_norm(title)} {_norm(artist)}".strip()
-    return _norm(raw_song)
-
-
-def _album_key(raw_album: str) -> str:
-    title, _ = parse_album_input(raw_album)
-    base = _strip_album_edition(title) or title
-    return _norm(base) or _norm(raw_album)
 
 
 def _member_taste_map(values: list[str], key_fn=_norm) -> dict[str, str]:

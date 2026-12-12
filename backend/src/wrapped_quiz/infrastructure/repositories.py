@@ -34,7 +34,7 @@ def _quiz_to_domain(row: QuizORM) -> Quiz:
         scoring=ScoringConfig(
             speed_bonus_enabled=bool(sc.get("speed_bonus_enabled", True)),
             timer_enabled=bool(sc.get("timer_enabled", True)),
-            default_timer_seconds=int(sc.get("default_timer_seconds", 20)),
+            default_timer_seconds=int(sc.get("default_timer_seconds", 30)),
             base_points=int(sc.get("base_points", 1000)),
             max_speed_bonus=int(sc.get("max_speed_bonus", 500)),
             numeric_tolerance_pct=float(sc.get("numeric_tolerance_pct", 0.25)),
