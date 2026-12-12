@@ -193,6 +193,7 @@ export function QuizStudioPage() {
     activate: spotifyActivate,
     playTrack: spotifyPlayTrack,
     pause: spotifyPause,
+    unlockAudio: spotifyUnlockAudio,
   } = spotify;
   const [previewMeta, setPreviewMeta] = useState<{ uri: string; startMs: number } | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
@@ -243,6 +244,7 @@ export function QuizStudioPage() {
 
   const handlePlayTrackPreview = useCallback(async () => {
     if (!draft?.track || !auth?.host?.spotify_connected) return;
+    spotifyUnlockAudio();
     const { uri, start_ms } = draft.track;
     const reqId = ++previewReqIdRef.current;
     setPreviewBusy(true);
@@ -267,7 +269,14 @@ export function QuizStudioPage() {
         setPreviewBusy(false);
       }
     }
-  }, [draft?.track, auth?.host?.spotify_connected, spotifyActivate, spotifyPlayTrack, spotifyPause]);
+  }, [
+    draft?.track,
+    auth?.host?.spotify_connected,
+    spotifyUnlockAudio,
+    spotifyActivate,
+    spotifyPlayTrack,
+    spotifyPause,
+  ]);
 
   const closeQuestionEditor = useCallback(() => {
     stopTrackPreview();
@@ -1784,7 +1793,9 @@ export function QuizStudioPage() {
                   !spotifyConnected ||
                   spotify.status === 'non_premium' ||
                   spotify.status === 'error' ||
-                  (!isPreviewActive && spotify.statusMessage.startsWith('Could not start'));
+                  (!isPreviewActive &&
+                    (Boolean(spotify.playbackError) ||
+                      spotify.statusMessage.startsWith('Could not start')));
 
                 return (
                   <div className="rounded-xl border border-[#2A3137] bg-[#0B0D0E] p-3.5 space-y-2.5">
@@ -1878,7 +1889,8 @@ export function QuizStudioPage() {
                         <span>
                           {!spotifyConnected
                             ? 'Connect Spotify to preview tracks in-browser.'
-                            : spotify.statusMessage ||
+                            : spotify.playbackError ||
+                              spotify.statusMessage ||
                               'In-browser Spotify playback unavailable. Use Open in Spotify.'}
                         </span>
                         <a

@@ -2220,12 +2220,15 @@ function SlideOfficeMixtape({
           </div>
         )}
 
-        {(player.status === 'non_premium' || player.status === 'error') && player.statusMessage && (
-          <div className="flex items-center gap-2 rounded-2xl border border-[#F5B82E]/35 bg-[#F5B82E]/10 px-4 py-3 text-xs text-[#F5B82E]">
-            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{player.statusMessage}</span>
-          </div>
-        )}
+        {(player.status === 'non_premium' ||
+          player.status === 'error' ||
+          Boolean(player.playbackError)) &&
+          (player.playbackError || player.statusMessage) && (
+            <div className="flex items-center gap-2 rounded-2xl border border-[#F5B82E]/35 bg-[#F5B82E]/10 px-4 py-3 text-xs text-[#F5B82E]">
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{player.playbackError || player.statusMessage}</span>
+            </div>
+          )}
 
         {activeEntry && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#1ED760]/40 bg-[#14171A] px-4 py-3">
@@ -2641,6 +2644,7 @@ export function TeamWrappedPage() {
 
   const handleSelectMixtapeTrack = useCallback(
     (uri: string) => {
+      player.unlockAudio();
       if (player.status === 'ready') {
         if (activeTrackUri === uri && !player.isPaused) {
           void player.pause();
@@ -2651,7 +2655,7 @@ export function TeamWrappedPage() {
         return;
       }
 
-      if (player.status === 'idle') {
+      if (player.status === 'idle' || player.status === 'error') {
         pendingPlayUriRef.current = uri;
         void player.activate();
       } else if (player.status === 'connecting') {

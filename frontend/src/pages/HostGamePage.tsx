@@ -34,7 +34,14 @@ export function HostGamePage() {
   const pendingStartRef = useRef<boolean>(false);
 
   const spotify = useSpotifyPlayer();
-  const { status: spotifyStatus, playTrack: spotifyPlayTrack, pause: spotifyPause } = spotify;
+  const {
+    status: spotifyStatus,
+    deviceId: spotifyDeviceId,
+    activate: spotifyActivate,
+    playTrack: spotifyPlayTrack,
+    pause: spotifyPause,
+    unlockAudio: spotifyUnlockAudio,
+  } = spotify;
 
   const resetStartCountdown = useCallback(() => {
     pendingStartRef.current = false;
@@ -90,6 +97,8 @@ export function HostGamePage() {
 
   const handleAdvance = useCallback(() => {
     if (!state || state.phase === 'PODIUM') return;
+    // Unlock SDK audio synchronously inside the host's click/key gesture before the 3-2-1 countdown.
+    spotifyUnlockAudio();
     if (state.phase === 'QUESTION_INTRO') {
       if (isIntroAdvanceBlocked(state.phase, startCountdown, pendingStartRef.current)) return;
       if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
@@ -100,7 +109,7 @@ export function HostGamePage() {
       return;
     }
     sendAdvance();
-  }, [state, startCountdown, sendAdvance, resetStartCountdown]);
+  }, [state, startCountdown, sendAdvance, resetStartCountdown, spotifyUnlockAudio]);
 
   // 3-2-1 countdown before opening voting on QUESTION_INTRO
   useEffect(() => {
@@ -169,21 +178,47 @@ export function HostGamePage() {
 
   // Auto-cue linked Spotify track when a question goes live; pause cleanly on the next intro
   useEffect(() => {
+    if (spotifyStatus !== 'ready' || !spotifyDeviceId) {
+      // Allow a fresh auto-play attempt if the host activates or reconnects mid-round.
+      lastPlayedRef.current = '';
+      return;
+    }
     const q = state?.question;
-    if (state?.phase === 'QUESTION_ACTIVE' && q?.track && spotifyStatus === 'ready') {
-      const key = `${q.id}:${q.track.uri}`;
+    if (state?.phase === 'QUESTION_ACTIVE' && q?.track) {
+      const key = `${q.id}:${q.track.uri}:${spotifyDeviceId}`;
       if (lastPlayedRef.current !== key) {
         lastPlayedRef.current = key;
-        spotifyPlayTrack(q.track.uri, q.track.start_ms);
+        void spotifyPlayTrack(q.track.uri, q.track.start_ms, spotifyDeviceId);
       }
-    } else if (state?.phase === 'QUESTION_INTRO' && spotifyStatus === 'ready') {
+    } else if (state?.phase === 'QUESTION_INTRO') {
       const introKey = q ? q.id : String(state.question_index);
-      if (lastPlayedRef.current !== '' && pausedIntroKeyRef.current !== introKey) {
+      if (pausedIntroKeyRef.current !== introKey) {
         pausedIntroKeyRef.current = introKey;
-        spotifyPause();
+        void spotifyPause();
       }
     }
-  }, [state?.phase, state?.question, state?.question_index, spotifyStatus, spotifyPlayTrack, spotifyPause]);
+  }, [
+    state?.phase,
+    state?.question,
+    state?.question_index,
+    spotifyStatus,
+    spotifyDeviceId,
+    spotifyPlayTrack,
+    spotifyPause,
+  ]);
+
+  const handleCueTrack = useCallback(
+    async (uri: string, startMs: number) => {
+      spotifyUnlockAudio();
+      const targetDeviceId =
+        spotifyStatus === 'ready' && spotifyDeviceId
+          ? spotifyDeviceId
+          : await spotifyActivate();
+      if (!targetDeviceId) return;
+      await spotifyPlayTrack(uri, startMs, targetDeviceId);
+    },
+    [spotifyUnlockAudio, spotifyStatus, spotifyDeviceId, spotifyActivate, spotifyPlayTrack]
+  );
 
   const joinUrl = `${window.location.origin}/join/${cleanPin}`;
 
@@ -604,11 +639,20 @@ export function HostGamePage() {
         track={deckTrack}
         sdkStatus={spotify.status}
         sdkMessage={spotify.statusMessage}
+        playbackError={spotify.playbackError}
         isPaused={spotify.isPaused}
         volume={spotify.volume}
         onActivate={spotify.activate}
-        onPlayTrack={spotify.playTrack}
-        onTogglePlay={spotify.togglePlay}
+        onReconnect={spotify.reconnect}
+        onPlayTrack={handleCueTrack}
+        onTogglePlay={() => {
+          spotify.unlockAudio();
+          if (deckTrack) {
+            void spotify.toggleOrPlayTrack(deckTrack.uri, deckTrack.start_ms);
+          } else {
+            void spotify.togglePlay();
+          }
+        }}
         onSkipBy={spotify.skipBy}
         onVolumeChange={spotify.setVolume}
       />
