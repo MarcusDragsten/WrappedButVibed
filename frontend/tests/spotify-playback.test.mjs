@@ -8,6 +8,7 @@ import {
   formatSpotifyPlaybackError,
   getDeckAlertMessage,
   playTrackWithTransferRetry,
+  safeSpotifyImageUrl,
   spotifyOpenLink,
   toggleOrPlayTrackAction,
 } from '../src/utils/spotifyPlayback.ts';
@@ -28,7 +29,7 @@ test('clampCueSeconds keeps cue offsets in 0..600s and presets match 0/15/30/45s
   assert.equal(clampCueSeconds(Number.NaN), 0);
 });
 
-test('spotifyOpenLink prefers external_url and falls back to spotify:track URI', () => {
+test('spotifyOpenLink prefers validated open.spotify.com URLs, falls back to URI, and rejects unsafe schemes/hosts', () => {
   assert.equal(
     spotifyOpenLink({
       uri: 'spotify:track:abc',
@@ -37,10 +38,66 @@ test('spotifyOpenLink prefers external_url and falls back to spotify:track URI',
     'https://open.spotify.com/track/custom'
   );
   assert.equal(
+    spotifyOpenLink({
+      uri: 'spotify:track:abc',
+      external_url: 'https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy',
+    }),
+    'https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy'
+  );
+  assert.equal(
     spotifyOpenLink({ uri: 'spotify:track:abc', external_url: null }),
     'https://open.spotify.com/track/abc'
   );
+  // Reject javascript:, data:, http:, and non-Spotify hosts, falling back to safe URI or root
+  assert.equal(
+    spotifyOpenLink({ uri: 'spotify:track:abc123', external_url: 'javascript:alert(1)' }),
+    'https://open.spotify.com/track/abc123'
+  );
+  assert.equal(
+    spotifyOpenLink({ uri: 'invalid', external_url: 'javascript:alert(1)' }),
+    'https://open.spotify.com'
+  );
+  assert.equal(
+    spotifyOpenLink({ uri: 'invalid', external_url: 'data:text/html,<script>alert(1)</script>' }),
+    'https://open.spotify.com'
+  );
+  assert.equal(
+    spotifyOpenLink({ uri: 'invalid', external_url: 'http://open.spotify.com/track/abc' }),
+    'https://open.spotify.com'
+  );
+  assert.equal(
+    spotifyOpenLink({ uri: 'invalid', external_url: 'https://evil.example/track/abc' }),
+    'https://open.spotify.com'
+  );
+  assert.equal(
+    spotifyOpenLink({ uri: 'spotify:track:bad/../../evil' }),
+    'https://open.spotify.com'
+  );
   assert.equal(spotifyOpenLink({ uri: 'invalid' }), 'https://open.spotify.com');
+});
+
+test('safeSpotifyImageUrl allows Spotify CDN HTTPS image URLs and rejects unsafe schemes, hosts, and traversal', () => {
+  assert.equal(
+    safeSpotifyImageUrl('https://i.scdn.co/image/ab67616d0000b273a1b2c3d4e5f6'),
+    'https://i.scdn.co/image/ab67616d0000b273a1b2c3d4e5f6'
+  );
+  assert.equal(
+    safeSpotifyImageUrl('https://mosaic.scdn.co/640/ab67616d00001e02abc'),
+    'https://mosaic.scdn.co/640/ab67616d00001e02abc'
+  );
+  assert.equal(
+    safeSpotifyImageUrl('https://image-cdn-ak.spotifycdn.com/image/ab67706c0000da84xyz'),
+    'https://image-cdn-ak.spotifycdn.com/image/ab67706c0000da84xyz'
+  );
+  assert.equal(safeSpotifyImageUrl(null), null);
+  assert.equal(safeSpotifyImageUrl(''), null);
+  assert.equal(safeSpotifyImageUrl('javascript:alert(1)'), null);
+  assert.equal(safeSpotifyImageUrl('data:image/svg+xml,<svg onload=alert(1)>'), null);
+  assert.equal(safeSpotifyImageUrl('http://i.scdn.co/image/abc'), null);
+  assert.equal(safeSpotifyImageUrl('https://evil.example.com/image/abc'), null);
+  assert.equal(safeSpotifyImageUrl('https://i.scdn.co.evil.com/image/abc'), null);
+  assert.equal(safeSpotifyImageUrl('https://i.scdn.co/image/../secret'), null);
+  assert.equal(safeSpotifyImageUrl('https://i.scdn.co//evil.com/x'), null);
 });
 
 test('useSpotifyPlayer exposes skipBy with getCurrentState/seek and HostGamePage wires +15s on SpotifyPlayerDeck', () => {

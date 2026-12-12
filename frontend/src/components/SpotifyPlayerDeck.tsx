@@ -12,7 +12,11 @@ import {
 } from 'lucide-react';
 import type { SdkStatus } from '../hooks/useSpotifyPlayer';
 import type { LiveTrackPayload } from '../types/models';
-import { getDeckAlertMessage, spotifyOpenLink } from '../utils/spotifyPlayback';
+import {
+  getDeckAlertMessage,
+  safeSpotifyImageUrl,
+  spotifyOpenLink,
+} from '../utils/spotifyPlayback';
 
 interface SpotifyPlayerDeckProps {
   track: LiveTrackPayload | null;
@@ -44,6 +48,7 @@ export function SpotifyPlayerDeck({
   onVolumeChange,
 }: SpotifyPlayerDeckProps) {
   const masked = Boolean(track?.masked);
+  const coverUrl = safeSpotifyImageUrl(track?.album_image_url);
   const alert = getDeckAlertMessage({ sdkStatus, sdkMessage, playbackError });
   const showAlertBanner = Boolean(alert && (track || alert.tone !== 'info'));
 
@@ -52,9 +57,9 @@ export function SpotifyPlayerDeck({
       <div className="mx-auto max-w-7xl space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex min-w-0 items-center gap-4">
-            {track && !masked && track.album_image_url ? (
+            {track && !masked && coverUrl ? (
               <img
-                src={track.album_image_url}
+                src={coverUrl}
                 alt={`${track.name ?? 'Track'} cover`}
                 className="h-14 w-14 rounded-lg object-cover"
               />
@@ -161,7 +166,7 @@ export function SpotifyPlayerDeck({
               <a
                 href={spotifyOpenLink(track)}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[#3D474F] px-3 py-2 text-sm font-medium text-[#B3BDB8] hover:border-[#F5F7F5] hover:text-[#F5F7F5]"
               >
                 Open in Spotify

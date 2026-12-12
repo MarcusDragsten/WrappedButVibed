@@ -19,13 +19,82 @@ export function clampSeekPosition(
   return target;
 }
 
+const SPOTIFY_OPEN_TYPES: Readonly<Record<string, string>> = {
+  track: 'track',
+  album: 'album',
+  artist: 'artist',
+  playlist: 'playlist',
+};
+
+const SPOTIFY_IMAGE_HOSTS: Readonly<Record<string, string>> = {
+  'i.scdn.co': 'i.scdn.co',
+  'mosaic.scdn.co': 'mosaic.scdn.co',
+  'seeded-session-images.scdn.co': 'seeded-session-images.scdn.co',
+  'lineup-images.scdn.co': 'lineup-images.scdn.co',
+  'wrapped-images.scdn.co': 'wrapped-images.scdn.co',
+  'daily-mix-images.scdn.co': 'daily-mix-images.scdn.co',
+  'newjams-images.scdn.co': 'newjams-images.scdn.co',
+  't.scdn.co': 't.scdn.co',
+  'image-cdn-ak.spotifycdn.com': 'image-cdn-ak.spotifycdn.com',
+  'image-cdn-fa.spotifycdn.com': 'image-cdn-fa.spotifycdn.com',
+};
+
 export function spotifyOpenLink(track: { uri: string; external_url?: string | null }): string {
-  if (track.external_url) return track.external_url;
-  const parts = track.uri.split(':');
-  if (parts.length === 3 && parts[1] === 'track') {
-    return `https://open.spotify.com/track/${parts[2]}`;
+  if (track.external_url) {
+    try {
+      const parsed = new URL(track.external_url);
+      if (
+        parsed.protocol === 'https:' &&
+        parsed.hostname === 'open.spotify.com' &&
+        !parsed.port &&
+        !parsed.username &&
+        !parsed.password
+      ) {
+        const pathMatch = /^\/(track|album|artist|playlist)\/([A-Za-z0-9]+)$/.exec(parsed.pathname);
+        if (pathMatch) {
+          const kind = SPOTIFY_OPEN_TYPES[pathMatch[1]];
+          if (kind) {
+            return `https://open.spotify.com/${kind}/${encodeURIComponent(pathMatch[2])}`;
+          }
+        }
+      }
+    } catch {
+      // Fall through to URI fallback
+    }
+  }
+  const uriMatch = /^spotify:track:([A-Za-z0-9]+)$/.exec(track.uri);
+  if (uriMatch) {
+    return `https://open.spotify.com/track/${encodeURIComponent(uriMatch[1])}`;
   }
   return 'https://open.spotify.com';
+}
+
+export function safeSpotifyImageUrl(url?: string | null): string | null {
+  if (!url || url.includes('..')) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' || parsed.port || parsed.username || parsed.password) {
+      return null;
+    }
+    const safeHost = Object.prototype.hasOwnProperty.call(SPOTIFY_IMAGE_HOSTS, parsed.hostname)
+      ? SPOTIFY_IMAGE_HOSTS[parsed.hostname]
+      : null;
+    if (!safeHost) return null;
+    if (!/^\/[A-Za-z0-9/_.-]+$/.test(parsed.pathname) || parsed.pathname.includes('..')) {
+      return null;
+    }
+    const segments = parsed.pathname.slice(1).split('/');
+    if (
+      segments.length === 0 ||
+      segments.some((seg) => !seg || seg === '.' || seg === '..' || !/^[A-Za-z0-9_.-]+$/.test(seg))
+    ) {
+      return null;
+    }
+    const encodedPath = segments.map((seg) => encodeURIComponent(seg)).join('/');
+    return `https://${safeHost}/${encodedPath}`;
+  } catch {
+    return null;
+  }
 }
 
 export function formatSpotifyPlaybackError(status: number, bodyText?: string): string {
