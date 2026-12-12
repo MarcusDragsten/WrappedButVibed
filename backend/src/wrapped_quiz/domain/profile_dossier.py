@@ -4,6 +4,7 @@ import random
 import re
 import unicodedata
 import uuid
+from collections import Counter
 from dataclasses import dataclass
 
 from wrapped_quiz.domain.entities import (
@@ -290,7 +291,9 @@ def build_mystery_profile_rounds(
         return [], {}
 
     revealed_stats = extract_revealed_stats(regular_questions)
-    covered_regular = {q.subject_nickname for q in regular_questions if q.subject_nickname}
+    regular_counts: Counter[str] = Counter(
+        q.subject_nickname for q in regular_questions if q.subject_nickname
+    )
 
     used_song_norms: set[str] = set()
     used_artist_norms: set[str] = set()
@@ -325,7 +328,7 @@ def build_mystery_profile_rounds(
             if len(parts) == 2 and _norm(parts[1]):
                 used_artist_norms.add(_norm(parts[1]))
 
-    # Score each teammate by unrevealed clue count and prioritize anyone not yet covered
+    # Score each teammate by lowest regular-round coverage first, then richest unrevealed dossier
     scored_subs: list[tuple[int, int, float, WrappedSubmission, list[_CandidateClue]]] = []
     for sub in submissions:
         already_revealed = revealed_stats.get(sub.nickname, set())
@@ -334,10 +337,9 @@ def build_mystery_profile_rounds(
         ]
         if len(unrevealed) < 3:
             continue
-        is_uncovered = 0 if sub.nickname not in covered_regular else 1
-        # Prefer uncovered teammates first, then richer profiles (4-5 unrevealed clues)
+        regular_count = regular_counts[sub.nickname]
         richness_rank = -min(5, len(unrevealed))
-        scored_subs.append((is_uncovered, richness_rank, rng.random(), sub, unrevealed))
+        scored_subs.append((regular_count, richness_rank, rng.random(), sub, unrevealed))
 
     scored_subs.sort(key=lambda item: (item[0], item[1], item[2]))
 

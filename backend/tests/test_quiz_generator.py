@@ -184,7 +184,7 @@ def test_spoiler_shield_masks_prompts_when_matched_and_falls_back_when_unmatched
     assert u_gift.prompt == 'Whose 2026 Audio Twin gifted them "Starlight - Muse"?'
 
 
-def test_how_many_streams_round_and_anti_spoiler_exclusion() -> None:
+def test_no_stream_count_or_audio_twin_location_rounds() -> None:
     subs = _rich_submissions()
     playlist = [
         TrackRef(uri="spotify:track:mc", name="Midnight City", artist="M83"),
@@ -193,73 +193,64 @@ def test_how_many_streams_round_and_anti_spoiler_exclusion() -> None:
         TrackRef(uri="spotify:track:tm", name="Take Me to Church", artist="Hozier"),
     ]
 
-    saw_stream_q = False
-    for seed in range(1, 15):
+    for mix in (QuestionMix.ALL_MUSIC, QuestionMix.MUSIC_HEAVY, QuestionMix.BALANCED):
         qs = QuizGenerator().generate(
             "q1",
             subs,
-            max_questions=25,
-            seed=seed,
+            max_questions=40,
+            seed=7,
             playlist_tracks=playlist,
-            question_mix=QuestionMix.ALL_MUSIC,
+            question_mix=mix,
         )
-        stream_owners = {
-            q.subject_nickname
-            for q in qs
-            if q.kind == QuestionKind.NUMERIC_GUESS and q.numeric_unit == "streams"
-        }
-        top1_mystery_owners = {
-            q.subject_nickname for q in qs if q.prompt == "Whose #1 Song of 2026 is playing?"
-        }
-        # Anti-spoiler rule: never both #1 Song mystery AND #1 Song stream count for same person
-        assert stream_owners.isdisjoint(top1_mystery_owners)
-        if stream_owners:
-            saw_stream_q = True
-            stream_q = next(
-                q
-                for q in qs
-                if q.kind == QuestionKind.NUMERIC_GUESS and q.numeric_unit == "streams"
-            )
-            assert stream_q.category == RoundCategory.TOP_SONG_MYSTERY
-            assert stream_q.spoiler_shield is True
-            assert stream_q.track is not None
-            assert stream_q.prompt == (
-                f"How many times did {stream_q.subject_nickname} stream this #1 song in 2026?"
-            )
-            assert (
-                stream_q.subtitle
-                == "Listen while you dial in your guess — track reveals after voting."
-            )
-            assert stream_q.numeric_min is not None and stream_q.numeric_max is not None
-            val = stream_q.correct_numeric_value or 0
-            assert stream_q.numeric_min <= val <= stream_q.numeric_max
-            stream_q.validate()
+        assert not any(
+            q.kind == QuestionKind.NUMERIC_GUESS and q.numeric_unit == "streams" for q in qs
+        )
+        assert not any("Audio Twin lives in" in q.prompt for q in qs)
 
-    assert saw_stream_q
-
-    # Without a matched track, fallback prompt names the song cleanly
-    qs_unmatched = QuizGenerator().generate(
-        "q1", subs, max_questions=25, seed=1, playlist_tracks=[], question_mix=QuestionMix.ALL_MUSIC
+    qs_music = QuizGenerator().generate(
+        "q1",
+        subs,
+        max_questions=25,
+        seed=7,
+        playlist_tracks=playlist,
+        question_mix=QuestionMix.ALL_MUSIC,
     )
-    unmatched_stream = next(
-        q
-        for q in qs_unmatched
-        if q.kind == QuestionKind.NUMERIC_GUESS and q.numeric_unit == "streams"
-    )
-    assert unmatched_stream.track is None
-    assert '"' in unmatched_stream.prompt
-    assert unmatched_stream.spoiler_shield is True
+    top1_song_qs = [q for q in qs_music if q.prompt == "Whose #1 Song of 2026 is playing?"]
+    assert {q.subject_nickname for q in top1_song_qs} == {"Alice", "Bob", "Cara", "Dan"}
+    # Stream count stays as reveal flavor text
+    alice_q = next(q for q in top1_song_qs if q.subject_nickname == "Alice")
+    assert alice_q.reveal_detail and "210 streams in 2026" in alice_q.reveal_detail
 
 
-def test_shared_pair_and_rank_showdown_rounds_for_songs_and_artists() -> None:
+def test_shared_pair_rounds_for_songs_albums_and_artists_without_rank_showdown() -> None:
     subs = _rich_submissions()
+    subs[0] = WrappedSubmission(
+        **{
+            **subs[0].__dict__,
+            "top_songs": ["Midnight City - M83", "Starlight - Muse", "12 to 12 - sombr"],
+            "top_album": "I Barely Know Her - sombr",
+        }
+    )
+    subs[1] = WrappedSubmission(
+        **{
+            **subs[1].__dict__,
+            "top_songs": ["Bohemian Rhapsody - Queen", "12 to 12 by sombr", "Yellow - Coldplay"],
+            "top_album": "I Barely Know Her (Deluxe) - sombr",
+        }
+    )
     playlist = [
-        TrackRef(uri="spotify:track:shared-song", name="Shared Hit", artist="Daft Punk"),
+        TrackRef(uri="spotify:track:12to12", name="12 to 12", artist="sombr"),
+        TrackRef(
+            uri="spotify:track:sombr-alb",
+            name="undressed",
+            artist="sombr",
+            album_name="I Barely Know Her",
+        ),
         TrackRef(uri="spotify:track:shared-band-1", name="Anthem", artist="Shared Band"),
         TrackRef(uri="spotify:track:shared-band-2", name="Encore", artist="Shared Band"),
     ]
 
-    qs = QuizGenerator().generate(
+    qs, targets = QuizGenerator().generate_with_song_targets(
         "q1",
         subs,
         max_questions=40,
@@ -268,42 +259,45 @@ def test_shared_pair_and_rank_showdown_rounds_for_songs_and_artists() -> None:
         question_mix=QuestionMix.ALL_MUSIC,
     )
 
-    # Shared song pair (Alice #3 & Bob #2) -> 4 options, matched & masked
+    # Zero rank-showdown rounds
+    assert not any("who ranked" in q.prompt.lower() for q in qs)
+
+    # Shared song pair matches across " - " vs " by " separator (aligned with Team Wrapped)
     song_pair = next(
         q
         for q in qs
         if q.category == RoundCategory.TOP_SONG_MYSTERY
         and q.reveal_detail
-        and 'Shared track "Shared Hit - Daft Punk"' in q.reveal_detail
+        and 'Shared track "12 to 12 - sombr"' in q.reveal_detail
     )
     assert song_pair.prompt == "Which TWO teammates both had this track in their 2026 Top 5?"
     assert song_pair.spoiler_shield is True
-    assert song_pair.track is not None and song_pair.track.uri == "spotify:track:shared-song"
+    assert song_pair.track is not None and song_pair.track.uri == "spotify:track:12to12"
     assert len(song_pair.options) == 4
-    correct_pair = song_pair.options[song_pair.correct_option_index or 0]
-    assert set(correct_pair.split(" & ")) == {"Alice", "Bob"}
-    for idx, opt in enumerate(song_pair.options):
-        if idx != song_pair.correct_option_index:
-            assert set(opt.split(" & ")) != {"Alice", "Bob"}
+    assert set(song_pair.options[song_pair.correct_option_index or 0].split(" & ")) == {
+        "Alice",
+        "Bob",
+    }
     song_pair.validate()
 
-    # Shared song rank showdown (Bob #2 beats Alice #3) -> 2 options, matched & masked
-    song_rank = next(
+    # Shared #1 Album pair matches across "(Deluxe)" edition suffix
+    album_pair = next(
         q
         for q in qs
-        if q.category == RoundCategory.TOP_SONG_MYSTERY
+        if q.category == RoundCategory.TOP_ARTIST
         and q.reveal_detail
-        and "Bob had Shared Hit - Daft Punk at #2 vs Alice at #3." in q.reveal_detail
+        and 'Shared #1 Album "I Barely Know Her' in q.reveal_detail
     )
-    assert len(song_rank.options) == 2
-    assert set(song_rank.options) == {"Alice", "Bob"}
-    assert song_rank.options[song_rank.correct_option_index or 0] == "Bob"
-    assert "this track" in song_rank.prompt
-    assert "Shared Hit" not in song_rank.prompt
-    assert song_rank.spoiler_shield is True
-    song_rank.validate()
+    assert album_pair.prompt == "Listen closely — which TWO teammates shared this #1 Album of 2026?"
+    assert album_pair.spoiler_shield is True
+    assert album_pair.track is not None and album_pair.track.uri == "spotify:track:sombr-alb"
+    assert set(album_pair.options[album_pair.correct_option_index or 0].split(" & ")) == {
+        "Alice",
+        "Bob",
+    }
+    album_pair.validate()
 
-    # Shared artist pair & rank showdown (Bob #2 beats Alice #3 on Shared Band)
+    # Shared artist pair still works and attaches a lead track
     artist_pair = next(
         q
         for q in qs
@@ -317,17 +311,17 @@ def test_shared_pair_and_rank_showdown_rounds_for_songs_and_artists() -> None:
     assert artist_pair.track.uri in ("spotify:track:shared-band-1", "spotify:track:shared-band-2")
     assert len(artist_pair.options) == 4
 
-    artist_rank = next(
-        q
-        for q in qs
-        if q.category == RoundCategory.TOP_ARTIST
-        and q.reveal_detail
-        and "Bob had Shared Band at #2 vs Alice at #3." in q.reveal_detail
-    )
-    assert len(artist_rank.options) == 2
-    assert artist_rank.options[artist_rank.correct_option_index or 0] == "Bob"
-    assert "this artist" in artist_rank.prompt
-    assert "Shared Band" not in artist_rank.prompt
+    # No song/album/artist target is duplicated across two regular music rounds
+    seen_targets: set[tuple[str, str]] = set()
+    for q in qs:
+        if q.category == RoundCategory.MYSTERY_PROFILE:
+            continue
+        t = targets.get(q.id)
+        if t is None or t.is_background:
+            continue
+        key = (t.kind, t.query.lower())
+        assert key not in seen_targets, f"Duplicate target {key}"
+        seen_targets.add(key)
 
 
 def test_background_soundtracks_assigned_without_spoiling_mystery_tracks() -> None:
@@ -409,3 +403,132 @@ def test_background_soundtracks_assigned_without_spoiling_mystery_tracks() -> No
                 assert q.track.uri != "spotify:track:bg1"
             elif q.subject_nickname == "Bob":
                 assert q.track.uri != "spotify:track:bg2"
+
+
+def test_match_artist_track_rejects_features_and_prefers_solo_lead() -> None:
+    from wrapped_quiz.domain.quiz_generator import match_artist_track
+
+    feature_only = TrackRef(
+        uri="spotify:track:vogue",
+        name="VOGUE (feat. Tame Impala & FKA Twigs)",
+        artist="Don Toliver, Tame Impala, FKA twigs",
+    )
+    lead_collab = TrackRef(
+        uri="spotify:track:collab",
+        name="Turn Up The Sunshine (feat. Diana Ross)",
+        artist="Tame Impala, Diana Ross",
+    )
+    solo_lead = TrackRef(
+        uri="spotify:track:solo",
+        name="Let It Happen",
+        artist="Tame Impala",
+    )
+
+    # Rejects track where target artist is only a featured/secondary credit
+    assert match_artist_track("Tame Impala", [feature_only]) is None
+
+    # Prefers solo lead ahead of lead-with-collaborator even if collab ranks first
+    assert (
+        match_artist_track("Tame Impala", [feature_only, lead_collab, solo_lead]) == solo_lead
+    )
+    assert match_artist_track("Tame Impala", [feature_only, lead_collab]) == lead_collab
+
+    # Comma-containing lead artist names match cleanly while secondary guest is rejected
+    tyler_collab = TrackRef(
+        uri="spotify:track:tyler",
+        name="See You Again",
+        artist="Tyler, The Creator, Kali Uchis",
+    )
+    assert match_artist_track("Tyler, The Creator", [tyler_collab]) == tyler_collab
+    assert match_artist_track("Kali Uchis", [tyler_collab]) is None
+
+
+def test_21_submissions_45_questions_all_music_fair_coverage_and_music_priority() -> None:
+    from collections import Counter
+
+    subs = []
+    for i in range(21):
+        # Members 0 & 1 share #1 Artist ("sombr"), #1 Album, and a Top 5 song
+        if i in (0, 1):
+            top_artists = ["sombr", f"AltArtist{i}"]
+            top_album = (
+                "I Barely Know Her - sombr" if i == 0 else "I Barely Know Her (Deluxe) - sombr"
+            )
+            top_songs = [f"Song{i} - Artist{i}", "12 to 12 - sombr", f"Deep{i} - Artist{i}"]
+        else:
+            top_artists = [f"Artist{i}", f"AltArtist{i}"]
+            top_album = f"Album{i} - Artist{i}"
+            top_songs = [f"Song{i} - Artist{i}", f"TrackB{i} - Artist{i}", f"Deep{i} - Artist{i}"]
+        subs.append(
+            WrappedSubmission(
+                id=f"s{i}",
+                quiz_id="q21",
+                nickname=f"Member{i:02d}",
+                top_songs=top_songs,
+                top_artists=top_artists,
+                top_genres=[f"Genre{i}", "Pop"],
+                top_album=top_album,
+                intro_track=f"Intro{i} - IntroArtist{i}",
+                top_song_play_count=80 + i * 5,
+                minutes_listened=25000 + i * 1500,
+                listening_age=20 + i,
+                sound_status=f"Status{i}",
+                listening_place=f"Place{i}",
+                year_as_book=f"Book{i}",
+                audio_twin_location=f"City{i}, Country",
+                songs_count=400 + i * 20,
+                artists_count=150 + i * 10,
+                genres_count=30 + i,
+            )
+        )
+
+    qs = QuizGenerator().generate(
+        "q21",
+        subs,
+        max_questions=45,
+        seed=42,
+        question_mix=QuestionMix.ALL_MUSIC,
+    )
+    assert len(qs) == 45
+
+    regular = [q for q in qs if q.category != RoundCategory.MYSTERY_PROFILE]
+    # Pure music completely fills regular slots before any MINUTES_AND_AGE / VIBE / SUPERLATIVES
+    assert all(
+        q.category in (RoundCategory.TOP_SONG_MYSTERY, RoundCategory.TOP_ARTIST) for q in regular
+    )
+    assert not any(q.category == RoundCategory.MINUTES_AND_AGE for q in regular)
+    assert not any(
+        q.kind == QuestionKind.NUMERIC_GUESS and q.numeric_unit == "streams" for q in qs
+    )
+    assert not any("Audio Twin lives in" in q.prompt for q in qs)
+    assert not any("who ranked" in q.prompt.lower() for q in qs)
+
+    # Every teammate has balanced coverage (2-3 questions, zero teammates stuck at 1)
+    counts = Counter(q.subject_nickname for q in qs if q.subject_nickname)
+    assert set(counts.keys()) == {s.nickname for s in subs}
+    assert min(counts.values()) >= 2
+    assert max(counts.values()) <= 3
+
+    # Every teammate with a unique #1 Song got their #1 Song question; every teammate with a
+    # unique #1 Artist got their #1 Artist question
+    top1_song_nicks = {
+        q.subject_nickname for q in regular if q.prompt == "Whose #1 Song of 2026 is playing?"
+    }
+    top1_artist_nicks = {
+        q.subject_nickname
+        for q in regular
+        if q.category == RoundCategory.TOP_ARTIST
+        and q.reveal_detail
+        and q.reveal_detail.startswith("#1 Artist:")
+    }
+    assert top1_song_nicks == {s.nickname for s in subs}
+    assert top1_artist_nicks == {f"Member{i:02d}" for i in range(2, 21)}
+
+    # With 50 questions (45 regular slots), shared Top 5 song & shared #1 Album both surface!
+    qs50 = QuizGenerator().generate(
+        "q21", subs, max_questions=50, seed=42, question_mix=QuestionMix.ALL_MUSIC
+    )
+    details50 = [q.reveal_detail or "" for q in qs50]
+    assert any('Shared track "12 to 12 - sombr"' in d for d in details50)
+    assert any('Shared #1 Album "I Barely Know Her' in d for d in details50)
+

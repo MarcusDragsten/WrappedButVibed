@@ -108,7 +108,7 @@ function extractExpectedSong(q: Pick<Question, 'subtitle' | 'reveal_detail'>): s
     ) ??
     detail.match(/^#1 Artist:\s*(.+?)(?:\s*·.*)?$/) ??
     detail.match(/^.+?\s+streamed\s+(.+?)\s+[\d,]+\s+times in 2026\.$/) ??
-    detail.match(/^Shared (?:track|artist) "(.+?)":/) ??
+    detail.match(/^Shared (?:track|artist|#1 Album) "(.+?)":/) ??
     detail.match(/^.+?\s+had\s+(.+?)\s+at #\d+\s+vs\s+/) ??
     detail.match(/Gift song:\s*"(.+)"$/) ??
     detail.match(/Audio Twin gift:\s*(.+)$/);
