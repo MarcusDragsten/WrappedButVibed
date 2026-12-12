@@ -423,7 +423,7 @@ class QuizGenerator:
         max_questions: int = 15,
         seed: int | None = None,
         playlist_tracks: list[TrackRef] | None = None,
-        question_mix: QuestionMix = QuestionMix.MUSIC_HEAVY,
+        question_mix: QuestionMix = QuestionMix.ALL_MUSIC,
     ) -> list[Question]:
         ordered, _ = self.generate_with_song_targets(
             quiz_id=quiz_id,
@@ -442,7 +442,7 @@ class QuizGenerator:
         max_questions: int = 15,
         seed: int | None = None,
         playlist_tracks: list[TrackRef] | None = None,
-        question_mix: QuestionMix = QuestionMix.MUSIC_HEAVY,
+        question_mix: QuestionMix = QuestionMix.ALL_MUSIC,
     ) -> tuple[list[Question], dict[str, SongTarget]]:
         if len(submissions) < 2:
             raise ValueError("Need at least 2 contestant submissions to generate a quiz.")
@@ -474,9 +474,9 @@ class QuizGenerator:
             RoundCategory.VIBE_CARDS: self._build_vibe_rounds(
                 quiz_id, submissions, nicknames, rng
             ),
-            RoundCategory.SUPERLATIVES_GENRES: self._build_superlative_rounds(
-                quiz_id, submissions, nicknames, rng
-            ),
+            RoundCategory.SUPERLATIVES_GENRES: []
+            if mix == QuestionMix.ALL_MUSIC
+            else self._build_superlative_rounds(quiz_id, submissions, nicknames, rng),
         }
 
         for cat in (
@@ -487,16 +487,32 @@ class QuizGenerator:
             rng.shuffle(buckets[cat])
 
         self._add_fallback_candidates(
-            quiz_id, submissions, nicknames, tracks, buckets, rng, song_targets
+            quiz_id,
+            submissions,
+            nicknames,
+            tracks,
+            buckets,
+            rng,
+            song_targets,
+            allow_superlatives=mix != QuestionMix.ALL_MUSIC,
         )
 
-        order = [
-            RoundCategory.TOP_SONG_MYSTERY,
-            RoundCategory.TOP_ARTIST,
-            RoundCategory.SUPERLATIVES_GENRES,
-            RoundCategory.VIBE_CARDS,
-            RoundCategory.MINUTES_AND_AGE,
-        ]
+        order = (
+            [
+                RoundCategory.TOP_SONG_MYSTERY,
+                RoundCategory.TOP_ARTIST,
+                RoundCategory.VIBE_CARDS,
+                RoundCategory.MINUTES_AND_AGE,
+            ]
+            if mix == QuestionMix.ALL_MUSIC
+            else [
+                RoundCategory.TOP_SONG_MYSTERY,
+                RoundCategory.TOP_ARTIST,
+                RoundCategory.SUPERLATIVES_GENRES,
+                RoundCategory.VIBE_CARDS,
+                RoundCategory.MINUTES_AND_AGE,
+            ]
+        )
         selected: list[Question] = []
         cat_counts: Counter[RoundCategory] = Counter()
         member_counts: Counter[str] = Counter()
@@ -654,7 +670,7 @@ class QuizGenerator:
                     _pick_from_bucket(best_cat, pick_idx)
 
         def _fill_regular_slots(limit: int) -> None:
-            while len(selected) < limit and any(buckets.values()):
+            while len(selected) < limit and any(buckets[cat] for cat in order):
                 non_empty = [cat for cat in order if buckets[cat]]
                 if mix == QuestionMix.ALL_MUSIC:
                     music_non_empty = [c for c in MUSIC_CATEGORIES if buckets[c]]
@@ -977,6 +993,8 @@ class QuizGenerator:
         buckets: dict[RoundCategory, list[Question]],
         rng: random.Random,
         song_targets: dict[str, SongTarget],
+        *,
+        allow_superlatives: bool = True,
     ) -> None:
         covered = {
             q.subject_nickname
@@ -1039,6 +1057,7 @@ class QuizGenerator:
                 genre_pool=genre_pool,
                 rng=rng,
                 song_targets=song_targets,
+                allow_superlatives=allow_superlatives,
             )
             if q is not None:
                 buckets[q.category].append(q)
@@ -1061,6 +1080,7 @@ class QuizGenerator:
         genre_pool: list[str],
         rng: random.Random,
         song_targets: dict[str, SongTarget],
+        allow_superlatives: bool = True,
     ) -> Question | None:
         for song in sub.top_songs[1:]:
             if _norm(song) and all_song_counts[_norm(song)] == 1:
@@ -1138,22 +1158,23 @@ class QuizGenerator:
                 subject_nickname=sub.nickname,
             )
 
-        for genre in sub.top_genres:
-            if _norm(genre) and genre_counts[_norm(genre)] == 1:
-                opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
-                return Question(
-                    id=str(uuid.uuid4()),
-                    quiz_id=quiz_id,
-                    position=0,
-                    category=RoundCategory.SUPERLATIVES_GENRES,
-                    kind=QuestionKind.MULTIPLE_CHOICE,
-                    prompt=f'Who was the ONLY person with "{genre}" in their Top 5 Genres?',
-                    subtitle="Rarest Genre",
-                    options=opts,
-                    correct_option_index=correct_idx,
-                    reveal_detail=f"{sub.nickname} kept {genre} alive solo.",
-                    subject_nickname=sub.nickname,
-                )
+        if allow_superlatives:
+            for genre in sub.top_genres:
+                if _norm(genre) and genre_counts[_norm(genre)] == 1:
+                    opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
+                    return Question(
+                        id=str(uuid.uuid4()),
+                        quiz_id=quiz_id,
+                        position=0,
+                        category=RoundCategory.SUPERLATIVES_GENRES,
+                        kind=QuestionKind.MULTIPLE_CHOICE,
+                        prompt=f'Who was the ONLY person with "{genre}" in their Top 5 Genres?',
+                        subtitle="Rarest Genre",
+                        options=opts,
+                        correct_option_index=correct_idx,
+                        reveal_detail=f"{sub.nickname} kept {genre} alive solo.",
+                        subject_nickname=sub.nickname,
+                    )
 
         if sub.audio_twin_gift_song and gift_counts[_norm(sub.audio_twin_gift_song)] == 1:
             return self._build_gift_song_question(
@@ -1290,7 +1311,7 @@ class QuizGenerator:
                     subject_nickname=sub.nickname,
                 )
 
-        if sub.top_genres:
+        if allow_superlatives and sub.top_genres:
             genre = sub.top_genres[0]
             sub_genre_norms = {_norm(g) for g in sub.top_genres}
             other_genres = [g for g in genre_pool if _norm(g) not in sub_genre_norms]

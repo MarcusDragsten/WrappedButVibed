@@ -48,7 +48,7 @@ SOUND_STATUS_CHOICES = (
 class ScoringConfig:
     speed_bonus_enabled: bool = True
     timer_enabled: bool = True
-    default_timer_seconds: int = 20
+    default_timer_seconds: int = 30
     base_points: int = 1000
     max_speed_bonus: int = 500
     numeric_tolerance_pct: float = 0.25

@@ -532,3 +532,26 @@ def test_21_submissions_45_questions_all_music_fair_coverage_and_music_priority(
     assert any('Shared track "12 to 12 - sombr"' in d for d in details50)
     assert any('Shared #1 Album "I Barely Know Her' in d for d in details50)
 
+
+def test_defaults_and_all_music_excludes_superlatives_genres() -> None:
+    from wrapped_quiz.domain.entities import ScoringConfig
+    from wrapped_quiz.presentation.schemas import GenerateQuestionsSchema, ScoringConfigSchema
+
+    # Default timer is 30s and default question mix is ALL_MUSIC
+    assert ScoringConfig().default_timer_seconds == 30
+    assert ScoringConfigSchema().default_timer_seconds == 30
+    assert GenerateQuestionsSchema().question_mix == QuestionMix.ALL_MUSIC
+
+    # Even when requesting more questions than pure music available, ALL_MUSIC excludes
+    # SUPERLATIVES_GENRES (e.g. "Who listened to the MOST different songs in 2026?")
+    subs = _rich_submissions()
+    qs_default = QuizGenerator().generate("q1", subs, max_questions=60, seed=5)
+    assert not any(q.category == RoundCategory.SUPERLATIVES_GENRES for q in qs_default)
+
+    # MUSIC_HEAVY and BALANCED still include SUPERLATIVES_GENRES
+    qs_balanced = QuizGenerator().generate(
+        "q1", subs, max_questions=40, seed=5, question_mix=QuestionMix.BALANCED
+    )
+    assert any(q.category == RoundCategory.SUPERLATIVES_GENRES for q in qs_balanced)
+
+

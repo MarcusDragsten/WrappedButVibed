@@ -29,7 +29,7 @@ from wrapped_quiz.domain.entities import (
 class ScoringConfigSchema(BaseModel):
     speed_bonus_enabled: bool = True
     timer_enabled: bool = True
-    default_timer_seconds: int = Field(default=20, ge=5, le=120)
+    default_timer_seconds: int = Field(default=30, ge=5, le=120)
     base_points: int = Field(default=1000, ge=100, le=10000)
     max_speed_bonus: int = Field(default=500, ge=0, le=5000)
     numeric_tolerance_pct: float = Field(default=0.25, ge=0.05, le=1.0)
@@ -357,7 +357,7 @@ class GenerateQuestionsSchema(BaseModel):
     playlist_id: str | None = None
     seed: int | None = None
     auto_search_spotify: bool = True
-    question_mix: QuestionMix = QuestionMix.MUSIC_HEAVY
+    question_mix: QuestionMix = QuestionMix.ALL_MUSIC
 
 
 class ReorderQuestionsSchema(BaseModel):

@@ -20,6 +20,7 @@ import {
   Trash2,
   Upload,
   Users,
+  X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -157,7 +158,7 @@ export function QuizStudioPage() {
   const [maxGen, setMaxGen] = useState(15);
   const maxGenEdited = useRef(false);
   const [genPlaylistId, setGenPlaylistId] = useState('');
-  const [questionMix, setQuestionMix] = useState<QuestionMix>('music_heavy');
+  const [questionMix, setQuestionMix] = useState<QuestionMix>('all_music');
 
   // Submission inspect/edit state
   const [expandedSubIds, setExpandedSubIds] = useState<Record<string, boolean>>({});
@@ -215,6 +216,29 @@ export function QuizStudioPage() {
       setMaxGen(Math.min(60, Math.max(15, submissions.length)));
     }
   }, [submissions.length]);
+
+  const closeQuestionEditor = useCallback(() => {
+    setEditingId(null);
+    setDraft(null);
+    setPickerOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (!draft) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !busy && !pickerOpen) {
+        e.preventDefault();
+        closeQuestionEditor();
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [draft, busy, pickerOpen, closeQuestionEditor]);
 
   const intakeUrl = quiz ? `${window.location.origin}/submit/${quiz.intake_token}` : '';
 
@@ -1179,273 +1203,6 @@ export function QuizStudioPage() {
               </section>
             )}
 
-            {draft && (
-              <form
-                onSubmit={saveDraft}
-                className="rounded-2xl border border-[#1ED760] bg-[#14171A] p-6 space-y-5"
-              >
-                <h3 className="text-xl font-bold">
-                  {editingId === 'NEW' ? 'New Question' : 'Edit Question'}
-                </h3>
-                <div className="grid gap-4 sm:grid-cols-3">
-                  <div>
-                    <label htmlFor="q-cat" className="block text-sm text-[#B3BDB8] mb-1">
-                      Category
-                    </label>
-                    <select
-                      id="q-cat"
-                      value={draft.category}
-                      onChange={(e) =>
-                        setDraft({ ...draft, category: e.target.value as RoundCategory })
-                      }
-                      className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
-                    >
-                      {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
-                        <option key={k} value={k}>
-                          {v}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="q-kind" className="block text-sm text-[#B3BDB8] mb-1">
-                      Answer Type
-                    </label>
-                    <select
-                      id="q-kind"
-                      value={draft.kind}
-                      onChange={(e) =>
-                        setDraft({ ...draft, kind: e.target.value as QuestionKind })
-                      }
-                      className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
-                    >
-                      <option value="multiple_choice">Multiple Choice (2–4 options)</option>
-                      <option value="numeric_guess">Closest Numeric Guess</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="q-timer" className="block text-sm text-[#B3BDB8] mb-1">
-                      Timer override (sec, optional)
-                    </label>
-                    <input
-                      id="q-timer"
-                      type="number"
-                      min={5}
-                      max={120}
-                      value={draft.timer_seconds ?? ''}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          timer_seconds: e.target.value ? Number(e.target.value) : null,
-                        })
-                      }
-                      placeholder={`Default (${quiz.scoring.default_timer_seconds}s)`}
-                      className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="q-prompt" className="block text-sm text-[#B3BDB8] mb-1">
-                    Question Prompt
-                  </label>
-                  <input
-                    id="q-prompt"
-                    required
-                    value={draft.prompt}
-                    onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
-                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-base text-[#F5F7F5]"
-                  />
-                </div>
-
-                {draft.kind === 'multiple_choice' ? (
-                  <div className="space-y-3">
-                    <p className="text-sm font-medium text-[#B3BDB8]">
-                      Answer Options (select the radio button for the correct answer)
-                    </p>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {[0, 1, 2, 3].map((idx) => (
-                        <div key={idx} className="flex items-center gap-2">
-                          <input
-                            type="radio"
-                            name="correct-opt"
-                            checked={draft.correct_option_index === idx}
-                            onChange={() => setDraft({ ...draft, correct_option_index: idx })}
-                            aria-label={`Mark option ${idx + 1} correct`}
-                            className="h-4 w-4 accent-[#1ED760]"
-                          />
-                          <input
-                            value={draft.options[idx] ?? ''}
-                            onChange={(e) => {
-                              const next = [...draft.options];
-                              next[idx] = e.target.value;
-                              setDraft({ ...draft, options: next });
-                            }}
-                            placeholder={`Option ${idx + 1}`}
-                            className="flex-1 rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="grid gap-4 sm:grid-cols-4">
-                    <div>
-                      <label htmlFor="q-num" className="block text-sm text-[#B3BDB8] mb-1">
-                        Correct Value
-                      </label>
-                      <input
-                        id="q-num"
-                        type="number"
-                        step="any"
-                        required
-                        value={draft.correct_numeric_value ?? ''}
-                        onChange={(e) =>
-                          setDraft({ ...draft, correct_numeric_value: Number(e.target.value) })
-                        }
-                        className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="q-unit" className="block text-sm text-[#B3BDB8] mb-1">
-                        Unit
-                      </label>
-                      <input
-                        id="q-unit"
-                        value={draft.numeric_unit ?? ''}
-                        onChange={(e) => setDraft({ ...draft, numeric_unit: e.target.value })}
-                        placeholder="minutes / years"
-                        className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="q-min" className="block text-sm text-[#B3BDB8] mb-1">
-                        Slider Min
-                      </label>
-                      <input
-                        id="q-min"
-                        type="number"
-                        step="any"
-                        value={draft.numeric_min ?? ''}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            numeric_min: e.target.value ? Number(e.target.value) : null,
-                          })
-                        }
-                        className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="q-max" className="block text-sm text-[#B3BDB8] mb-1">
-                        Slider Max
-                      </label>
-                      <input
-                        id="q-max"
-                        type="number"
-                        step="any"
-                        value={draft.numeric_max ?? ''}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            numeric_max: e.target.value ? Number(e.target.value) : null,
-                          })
-                        }
-                        className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor="q-reveal" className="block text-sm text-[#B3BDB8] mb-1">
-                      Reveal Fun Fact (shown on reveal)
-                    </label>
-                    <input
-                      id="q-reveal"
-                      value={draft.reveal_detail ?? ''}
-                      onChange={(e) => setDraft({ ...draft, reveal_detail: e.target.value })}
-                      className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
-                    />
-                  </div>
-                  <div className="flex flex-col justify-end gap-2">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setPickerOpen(true)}
-                        className="inline-flex items-center gap-2 rounded-lg border border-[#3D474F] bg-[#1D2226] px-4 py-2 text-sm font-semibold hover:border-[#1ED760]"
-                      >
-                        <Music className="h-4 w-4 text-[#1ED760]" aria-hidden="true" />
-                        {draft.track
-                          ? `Track: ${draft.track.name}${draft.track.artist ? ` — ${draft.track.artist}` : ''}`
-                          : 'Attach Spotify Track'}
-                      </button>
-                      {draft.track && (
-                        <button
-                          type="button"
-                          onClick={() => setDraft({ ...draft, track: null })}
-                          className="text-sm text-[#E84545] hover:underline"
-                        >
-                          Remove track
-                        </button>
-                      )}
-                    </div>
-                    <label className="inline-flex items-center gap-2 text-sm text-[#B3BDB8]">
-                      <input
-                        type="checkbox"
-                        checked={draft.spoiler_shield}
-                        onChange={(e) => setDraft({ ...draft, spoiler_shield: e.target.checked })}
-                        className="h-4 w-4 accent-[#1ED760]"
-                      />
-                      Enable Spoiler Shield (mask track title/artist/art until reveal)
-                    </label>
-                    <label className="inline-flex items-center gap-2 text-sm text-[#F5B82E]">
-                      <input
-                        type="checkbox"
-                        checked={(draft.points_multiplier ?? 1) >= 2}
-                        onChange={(e) =>
-                          setDraft({ ...draft, points_multiplier: e.target.checked ? 2 : 1 })
-                        }
-                        className="h-4 w-4 accent-[#F5B82E]"
-                      />
-                      2× Boss Round Points (doubles base &amp; speed bonus points)
-                    </label>
-                    {draft.profile_dossier && (
-                      <div className="rounded-lg bg-[#0B0D0E] px-3 py-2 text-xs text-[#B3BDB8]">
-                        <span className="font-semibold text-[#F5B82E]">
-                          Mystery Profile clues preserved ({draft.profile_dossier.clues.length}):
-                        </span>{' '}
-                        {draft.profile_dossier.clues
-                          .map((c) => `S${c.stage} ${c.label}: ${c.value}`)
-                          .join(' · ')}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex gap-3">
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="rounded-lg bg-[#1ED760] px-5 py-2.5 text-sm font-bold text-[#071A0D] hover:bg-[#19C255]"
-                  >
-                    Save Question
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingId(null);
-                      setDraft(null);
-                    }}
-                    className="rounded-lg border border-[#3D474F] px-4 py-2.5 text-sm font-semibold text-[#B3BDB8]"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            )}
-
             {questions.length === 0 ? (
               <div className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-8 text-center text-sm text-[#B3BDB8]">
                 No questions yet. Add contestant submissions and click <strong>Generate Quiz</strong>,
@@ -1620,7 +1377,7 @@ export function QuizStudioPage() {
                   max={120}
                   value={scoring.default_timer_seconds}
                   onChange={(e) =>
-                    setScoring({ ...scoring, default_timer_seconds: Number(e.target.value) || 20 })
+                    setScoring({ ...scoring, default_timer_seconds: Number(e.target.value) || 30 })
                   }
                   className="tabular-nums-mono w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
                 />
@@ -1691,6 +1448,294 @@ export function QuizStudioPage() {
           </form>
         )}
       </main>
+
+      {draft && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[#0B0D0E]/80 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="question-editor-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !busy && !pickerOpen) {
+              closeQuestionEditor();
+            }
+          }}
+        >
+          <form
+            onSubmit={saveDraft}
+            className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[#1ED760] bg-[#14171A] p-6 space-y-5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-4">
+              <h3 id="question-editor-title" className="text-xl font-bold text-[#F5F7F5]">
+                {editingId === 'NEW' ? 'New Question' : 'Edit Question'}
+              </h3>
+              <button
+                type="button"
+                onClick={closeQuestionEditor}
+                disabled={busy}
+                aria-label="Close question editor"
+                className="rounded-lg p-1.5 text-[#8B9690] hover:bg-[#1D2226] hover:text-[#F5F7F5]"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <label htmlFor="q-cat" className="block text-sm text-[#B3BDB8] mb-1">
+                  Category
+                </label>
+                <select
+                  id="q-cat"
+                  value={draft.category}
+                  onChange={(e) =>
+                    setDraft({ ...draft, category: e.target.value as RoundCategory })
+                  }
+                  className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                >
+                  {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="q-kind" className="block text-sm text-[#B3BDB8] mb-1">
+                  Answer Type
+                </label>
+                <select
+                  id="q-kind"
+                  value={draft.kind}
+                  onChange={(e) =>
+                    setDraft({ ...draft, kind: e.target.value as QuestionKind })
+                  }
+                  className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                >
+                  <option value="multiple_choice">Multiple Choice (2–4 options)</option>
+                  <option value="numeric_guess">Closest Numeric Guess</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="q-timer" className="block text-sm text-[#B3BDB8] mb-1">
+                  Timer override (sec, optional)
+                </label>
+                <input
+                  id="q-timer"
+                  type="number"
+                  min={5}
+                  max={120}
+                  value={draft.timer_seconds ?? ''}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      timer_seconds: e.target.value ? Number(e.target.value) : null,
+                    })
+                  }
+                  placeholder={`Default (${quiz.scoring.default_timer_seconds}s)`}
+                  className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="q-prompt" className="block text-sm text-[#B3BDB8] mb-1">
+                Question Prompt
+              </label>
+              <input
+                id="q-prompt"
+                required
+                value={draft.prompt}
+                onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
+                className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-base text-[#F5F7F5]"
+              />
+            </div>
+
+            {draft.kind === 'multiple_choice' ? (
+              <div className="space-y-3">
+                <p className="text-sm font-medium text-[#B3BDB8]">
+                  Answer Options (select the radio button for the correct answer)
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {[0, 1, 2, 3].map((idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name="correct-opt"
+                        checked={draft.correct_option_index === idx}
+                        onChange={() => setDraft({ ...draft, correct_option_index: idx })}
+                        aria-label={`Mark option ${idx + 1} correct`}
+                        className="h-4 w-4 accent-[#1ED760]"
+                      />
+                      <input
+                        value={draft.options[idx] ?? ''}
+                        onChange={(e) => {
+                          const next = [...draft.options];
+                          next[idx] = e.target.value;
+                          setDraft({ ...draft, options: next });
+                        }}
+                        placeholder={`Option ${idx + 1}`}
+                        className="flex-1 rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-4">
+                <div>
+                  <label htmlFor="q-num" className="block text-sm text-[#B3BDB8] mb-1">
+                    Correct Value
+                  </label>
+                  <input
+                    id="q-num"
+                    type="number"
+                    step="any"
+                    required
+                    value={draft.correct_numeric_value ?? ''}
+                    onChange={(e) =>
+                      setDraft({ ...draft, correct_numeric_value: Number(e.target.value) })
+                    }
+                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="q-unit" className="block text-sm text-[#B3BDB8] mb-1">
+                    Unit
+                  </label>
+                  <input
+                    id="q-unit"
+                    value={draft.numeric_unit ?? ''}
+                    onChange={(e) => setDraft({ ...draft, numeric_unit: e.target.value })}
+                    placeholder="minutes / years"
+                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="q-min" className="block text-sm text-[#B3BDB8] mb-1">
+                    Slider Min
+                  </label>
+                  <input
+                    id="q-min"
+                    type="number"
+                    step="any"
+                    value={draft.numeric_min ?? ''}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        numeric_min: e.target.value ? Number(e.target.value) : null,
+                      })
+                    }
+                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="q-max" className="block text-sm text-[#B3BDB8] mb-1">
+                    Slider Max
+                  </label>
+                  <input
+                    id="q-max"
+                    type="number"
+                    step="any"
+                    value={draft.numeric_max ?? ''}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        numeric_max: e.target.value ? Number(e.target.value) : null,
+                      })
+                    }
+                    className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="q-reveal" className="block text-sm text-[#B3BDB8] mb-1">
+                  Reveal Fun Fact (shown on reveal)
+                </label>
+                <input
+                  id="q-reveal"
+                  value={draft.reveal_detail ?? ''}
+                  onChange={(e) => setDraft({ ...draft, reveal_detail: e.target.value })}
+                  className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
+                />
+              </div>
+              <div className="flex flex-col justify-end gap-2">
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setPickerOpen(true)}
+                    className="inline-flex items-center gap-2 rounded-lg border border-[#3D474F] bg-[#1D2226] px-4 py-2 text-sm font-semibold hover:border-[#1ED760]"
+                  >
+                    <Music className="h-4 w-4 text-[#1ED760]" aria-hidden="true" />
+                    {draft.track
+                      ? `Track: ${draft.track.name}${draft.track.artist ? ` — ${draft.track.artist}` : ''}`
+                      : 'Attach Spotify Track'}
+                  </button>
+                  {draft.track && (
+                    <button
+                      type="button"
+                      onClick={() => setDraft({ ...draft, track: null })}
+                      className="text-sm text-[#E84545] hover:underline"
+                    >
+                      Remove track
+                    </button>
+                  )}
+                </div>
+                <label className="inline-flex items-center gap-2 text-sm text-[#B3BDB8]">
+                  <input
+                    type="checkbox"
+                    checked={draft.spoiler_shield}
+                    onChange={(e) => setDraft({ ...draft, spoiler_shield: e.target.checked })}
+                    className="h-4 w-4 accent-[#1ED760]"
+                  />
+                  Enable Spoiler Shield (mask track title/artist/art until reveal)
+                </label>
+                <label className="inline-flex items-center gap-2 text-sm text-[#F5B82E]">
+                  <input
+                    type="checkbox"
+                    checked={(draft.points_multiplier ?? 1) >= 2}
+                    onChange={(e) =>
+                      setDraft({ ...draft, points_multiplier: e.target.checked ? 2 : 1 })
+                    }
+                    className="h-4 w-4 accent-[#F5B82E]"
+                  />
+                  2× Boss Round Points (doubles base &amp; speed bonus points)
+                </label>
+                {draft.profile_dossier && (
+                  <div className="rounded-lg bg-[#0B0D0E] px-3 py-2 text-xs text-[#B3BDB8]">
+                    <span className="font-semibold text-[#F5B82E]">
+                      Mystery Profile clues preserved ({draft.profile_dossier.clues.length}):
+                    </span>{' '}
+                    {draft.profile_dossier.clues
+                      .map((c) => `S${c.stage} ${c.label}: ${c.value}`)
+                      .join(' · ')}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex gap-3">
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-lg bg-[#1ED760] px-5 py-2.5 text-sm font-bold text-[#071A0D] hover:bg-[#19C255]"
+              >
+                Save Question
+              </button>
+              <button
+                type="button"
+                onClick={closeQuestionEditor}
+                disabled={busy}
+                className="rounded-lg border border-[#3D474F] px-4 py-2.5 text-sm font-semibold text-[#B3BDB8]"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {pickerOpen && draft && (
         <SpotifyTrackPicker

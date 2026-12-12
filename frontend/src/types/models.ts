@@ -23,8 +23,8 @@ export interface ProfileDossier {
 export type QuestionMix = 'music_heavy' | 'all_music' | 'balanced';
 
 export const QUESTION_MIX_OPTIONS: { value: QuestionMix; label: string }[] = [
-  { value: 'music_heavy', label: 'Songs & Artists focus (default)' },
-  { value: 'all_music', label: 'Max Songs & Artists' },
+  { value: 'all_music', label: 'Max Songs & Artists (default)' },
+  { value: 'music_heavy', label: 'Songs & Artists focus' },
   { value: 'balanced', label: 'Balanced (all 5 categories)' },
 ];
 

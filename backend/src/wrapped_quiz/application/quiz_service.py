@@ -477,7 +477,7 @@ class QuizService:
         playlist_tracks: list[TrackRef] | None = None,
         seed: int | None = None,
         track_searcher: TrackSearcher | None = None,
-        question_mix: QuestionMix = QuestionMix.MUSIC_HEAVY,
+        question_mix: QuestionMix = QuestionMix.ALL_MUSIC,
     ) -> list[Question]:
         await self.get_quiz_for_host(quiz_id, host_id)
         submissions = await self._submissions.list_by_quiz(quiz_id)

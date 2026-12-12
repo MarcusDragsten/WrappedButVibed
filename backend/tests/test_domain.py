@@ -122,6 +122,7 @@ def test_quiz_generator_covers_all_five_categories_and_matches_tracks() -> None:
         max_questions=15,
         seed=42,
         playlist_tracks=tracks,
+        question_mix=QuestionMix.MUSIC_HEAVY,
     )
     assert len(questions) == 15
     categories = {q.category for q in questions}
@@ -189,7 +190,9 @@ def test_quiz_generator_covers_all_25_team_members() -> None:
     all_nicks = {s.nickname for s in subs}
 
     for count in (25, 30):
-        questions = QuizGenerator().generate("q1", subs, max_questions=count, seed=99)
+        questions = QuizGenerator().generate(
+            "q1", subs, max_questions=count, seed=99, question_mix=QuestionMix.MUSIC_HEAVY
+        )
         assert len(questions) == count
         covered = {q.subject_nickname for q in questions if q.subject_nickname}
         assert covered == all_nicks
