@@ -1,6 +1,16 @@
-import { Disc3, ExternalLink, Pause, Play, RotateCcw, Shield, Volume2 } from 'lucide-react';
+import {
+  Disc3,
+  ExternalLink,
+  FastForward,
+  Pause,
+  Play,
+  RotateCcw,
+  Shield,
+  Volume2,
+} from 'lucide-react';
 import type { SdkStatus } from '../hooks/useSpotifyPlayer';
 import type { LiveTrackPayload } from '../types/models';
+import { spotifyOpenLink } from '../utils/spotifyPlayback';
 
 interface SpotifyPlayerDeckProps {
   track: LiveTrackPayload | null;
@@ -11,16 +21,8 @@ interface SpotifyPlayerDeckProps {
   onActivate: () => void;
   onPlayTrack: (uri: string, startMs: number) => void;
   onTogglePlay: () => void;
+  onSkipBy?: (deltaMs: number) => void;
   onVolumeChange: (v: number) => void;
-}
-
-function spotifyOpenLink(track: LiveTrackPayload): string {
-  if (track.external_url) return track.external_url;
-  const parts = track.uri.split(':');
-  if (parts.length === 3 && parts[1] === 'track') {
-    return `https://open.spotify.com/track/${parts[2]}`;
-  }
-  return 'https://open.spotify.com';
 }
 
 export function SpotifyPlayerDeck({
@@ -32,6 +34,7 @@ export function SpotifyPlayerDeck({
   onActivate,
   onPlayTrack,
   onTogglePlay,
+  onSkipBy,
   onVolumeChange,
 }: SpotifyPlayerDeckProps) {
   const masked = Boolean(track?.masked);
@@ -106,6 +109,18 @@ export function SpotifyPlayerDeck({
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
                 Cue {Math.floor(track.start_ms / 1000)}s
               </button>
+              {onSkipBy && (
+                <button
+                  type="button"
+                  onClick={() => onSkipBy(15000)}
+                  aria-label="Skip forward 15 seconds"
+                  title="Skip forward 15 seconds"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#3D474F] bg-[#1D2226] px-3 py-2 text-sm font-semibold text-[#F5F7F5] hover:border-[#1ED760]"
+                >
+                  <FastForward className="h-4 w-4" aria-hidden="true" />
+                  +15s
+                </button>
+              )}
               <div className="hidden items-center gap-2 sm:flex">
                 <Volume2 className="h-4 w-4 text-[#B3BDB8]" aria-hidden="true" />
                 <input

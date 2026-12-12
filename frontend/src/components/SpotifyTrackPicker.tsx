@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { Music, Search, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { SpotifyPlaylist, TrackRef } from '../types/models';
+import { clampCueSeconds, CUE_OFFSET_PRESETS_SEC } from '../utils/spotifyPlayback';
 
 interface SpotifyTrackPickerProps {
   spotifyConnected: boolean;
@@ -158,9 +159,9 @@ export function SpotifyTrackPicker({
             </button>
           </div>
 
-          <div className="flex items-center gap-2 text-sm">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
             <label htmlFor="start-sec" className="text-[#B3BDB8]">
-              Chorus offset (sec):
+              Start (sec):
             </label>
             <input
               id="start-sec"
@@ -168,9 +169,25 @@ export function SpotifyTrackPicker({
               min={0}
               max={600}
               value={startSec}
-              onChange={(e) => setStartSec(Number(e.target.value) || 0)}
+              onChange={(e) => setStartSec(clampCueSeconds(Number(e.target.value)))}
               className="tabular-nums-mono w-20 rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-1.5 text-sm text-[#F5F7F5]"
             />
+            <div className="flex items-center gap-1">
+              {CUE_OFFSET_PRESETS_SEC.map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => setStartSec(sec)}
+                  className={`tabular-nums-mono rounded-md border px-2 py-1 text-xs font-semibold ${
+                    startSec === sec
+                      ? 'border-[#1ED760] bg-[#1ED760]/15 text-[#1ED760]'
+                      : 'border-[#3D474F] bg-[#0B0D0E] text-[#B3BDB8] hover:border-[#1ED760] hover:text-[#F5F7F5]'
+                  }`}
+                >
+                  {sec}s
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 

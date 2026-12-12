@@ -11,12 +11,14 @@ import {
   Copy,
   Crown,
   Disc3,
+  ExternalLink,
   Music,
   Play,
   Plus,
   SearchCheck,
   Shield,
   Sparkles,
+  Square,
   Trash2,
   Upload,
   Users,
@@ -27,6 +29,12 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { QrCodeBox } from '../components/QrCodeBox';
 import { SpotifyTrackPicker } from '../components/SpotifyTrackPicker';
 import { SubmissionAuditPanel } from '../components/SubmissionAuditPanel';
+import { useSpotifyPlayer } from '../hooks/useSpotifyPlayer';
+import {
+  clampCueSeconds,
+  CUE_OFFSET_PRESETS_SEC,
+  spotifyOpenLink,
+} from '../utils/spotifyPlayback';
 import {
   mergeSpotifyAuditBatch,
   runBatchedSubmissionAudit,
@@ -176,10 +184,19 @@ export function QuizStudioPage() {
   const [auditSpotifyError, setAuditSpotifyError] = useState<string | null>(null);
   const activeAuditRunRef = useRef(0);
 
-  // Question editor + track picker
+  // Question editor + track picker + preview player
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Omit<Question, 'id' | 'quiz_id'> | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const spotify = useSpotifyPlayer();
+  const {
+    activate: spotifyActivate,
+    playTrack: spotifyPlayTrack,
+    pause: spotifyPause,
+  } = spotify;
+  const [previewMeta, setPreviewMeta] = useState<{ uri: string; startMs: number } | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const previewReqIdRef = useRef(0);
 
   // Scoring form state
   const [scoring, setScoring] = useState<ScoringConfig | null>(null);
@@ -217,11 +234,47 @@ export function QuizStudioPage() {
     }
   }, [submissions.length]);
 
+  const stopTrackPreview = useCallback(() => {
+    previewReqIdRef.current += 1;
+    setPreviewMeta(null);
+    setPreviewBusy(false);
+    void spotifyPause();
+  }, [spotifyPause]);
+
+  const handlePlayTrackPreview = useCallback(async () => {
+    if (!draft?.track || !auth?.host?.spotify_connected) return;
+    const { uri, start_ms } = draft.track;
+    const reqId = ++previewReqIdRef.current;
+    setPreviewBusy(true);
+    try {
+      const deviceId = await spotifyActivate();
+      if (previewReqIdRef.current !== reqId) {
+        if (deviceId) void spotifyPause();
+        return;
+      }
+      if (!deviceId) {
+        setPreviewMeta(null);
+        return;
+      }
+      const started = await spotifyPlayTrack(uri, start_ms, deviceId);
+      if (previewReqIdRef.current !== reqId) {
+        if (started) void spotifyPause();
+        return;
+      }
+      setPreviewMeta(started ? { uri, startMs: start_ms } : null);
+    } finally {
+      if (previewReqIdRef.current === reqId) {
+        setPreviewBusy(false);
+      }
+    }
+  }, [draft?.track, auth?.host?.spotify_connected, spotifyActivate, spotifyPlayTrack, spotifyPause]);
+
   const closeQuestionEditor = useCallback(() => {
+    stopTrackPreview();
     setEditingId(null);
     setDraft(null);
     setPickerOpen(false);
-  }, []);
+  }, [stopTrackPreview]);
 
   useEffect(() => {
     if (!draft) return;
@@ -596,8 +649,7 @@ export function QuizStudioPage() {
       } else if (editingId) {
         await api.updateQuestion(quiz.id, editingId, cleaned);
       }
-      setEditingId(null);
-      setDraft(null);
+      closeQuestionEditor();
       setQuestions(await api.listQuestions(quiz.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save failed.');
@@ -1676,7 +1728,10 @@ export function QuizStudioPage() {
                   {draft.track && (
                     <button
                       type="button"
-                      onClick={() => setDraft({ ...draft, track: null })}
+                      onClick={() => {
+                        stopTrackPreview();
+                        setDraft({ ...draft, track: null });
+                      }}
                       className="text-sm text-[#E84545] hover:underline"
                     >
                       Remove track
@@ -1716,6 +1771,135 @@ export function QuizStudioPage() {
               </div>
             </div>
 
+            {draft.track &&
+              (() => {
+                const startSec = Math.floor(draft.track.start_ms / 1000);
+                const spotifyConnected = Boolean(auth?.host?.spotify_connected);
+                const isPreviewActive = Boolean(
+                  previewMeta && !spotify.isPaused && previewMeta.uri === draft.track.uri
+                );
+                const offsetChanged =
+                  isPreviewActive && previewMeta?.startMs !== draft.track.start_ms;
+                const showPreviewFallback =
+                  !spotifyConnected ||
+                  spotify.status === 'non_premium' ||
+                  spotify.status === 'error' ||
+                  (!isPreviewActive && spotify.statusMessage.startsWith('Could not start'));
+
+                return (
+                  <div className="rounded-xl border border-[#2A3137] bg-[#0B0D0E] p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2 text-sm">
+                        <label htmlFor="q-track-start" className="text-[#B3BDB8]">
+                          Cue start (sec):
+                        </label>
+                        <input
+                          id="q-track-start"
+                          type="number"
+                          min={0}
+                          max={600}
+                          value={startSec}
+                          onChange={(e) => {
+                            const sec = clampCueSeconds(Number(e.target.value));
+                            setDraft({
+                              ...draft,
+                              track: draft.track ? { ...draft.track, start_ms: sec * 1000 } : null,
+                            });
+                          }}
+                          className="tabular-nums-mono w-20 rounded-lg border border-[#3D474F] bg-[#14171A] px-2.5 py-1.5 text-sm text-[#F5F7F5]"
+                        />
+                        <div className="flex items-center gap-1">
+                          {CUE_OFFSET_PRESETS_SEC.map((sec) => (
+                            <button
+                              key={sec}
+                              type="button"
+                              onClick={() =>
+                                setDraft({
+                                  ...draft,
+                                  track: draft.track
+                                    ? { ...draft.track, start_ms: sec * 1000 }
+                                    : null,
+                                })
+                              }
+                              className={`tabular-nums-mono rounded-md border px-2 py-1 text-xs font-semibold ${
+                                startSec === sec
+                                  ? 'border-[#1ED760] bg-[#1ED760]/15 text-[#1ED760]'
+                                  : 'border-[#3D474F] bg-[#14171A] text-[#B3BDB8] hover:border-[#1ED760] hover:text-[#F5F7F5]'
+                              }`}
+                            >
+                              {sec}s
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {isPreviewActive && !offsetChanged ? (
+                          <button
+                            type="button"
+                            onClick={stopTrackPreview}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E84545] bg-[#E84545]/15 px-3 py-1.5 text-sm font-semibold text-[#F5F7F5] hover:bg-[#E84545]/25"
+                          >
+                            <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                            Stop Preview
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={handlePlayTrackPreview}
+                              disabled={!spotifyConnected || previewBusy}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1ED760] bg-[#1D2226] px-3 py-1.5 text-sm font-semibold text-[#1ED760] hover:bg-[#1ED760] hover:text-[#071A0D] disabled:opacity-40"
+                            >
+                              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                              {previewBusy
+                                ? 'Connecting...'
+                                : offsetChanged
+                                  ? `Play Preview (${startSec}s)`
+                                  : 'Play Preview'}
+                            </button>
+                            {isPreviewActive && (
+                              <button
+                                type="button"
+                                onClick={stopTrackPreview}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#3D474F] px-2.5 py-1.5 text-xs font-semibold text-[#B3BDB8] hover:border-[#E84545] hover:text-[#F5F7F5]"
+                              >
+                                <Square className="h-3 w-3" aria-hidden="true" />
+                                Stop
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {showPreviewFallback ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#B3BDB8]">
+                        <span>
+                          {!spotifyConnected
+                            ? 'Connect Spotify to preview tracks in-browser.'
+                            : spotify.statusMessage ||
+                              'In-browser Spotify playback unavailable. Use Open in Spotify.'}
+                        </span>
+                        <a
+                          href={spotifyOpenLink(draft.track)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 font-semibold text-[#1ED760] hover:underline"
+                        >
+                          Open in Spotify
+                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        </a>
+                      </div>
+                    ) : isPreviewActive ? (
+                      <p className="text-xs text-[#1ED760]">
+                        Playing preview from {Math.floor((previewMeta?.startMs ?? 0) / 1000)}s
+                      </p>
+                    ) : null}
+                  </div>
+                );
+              })()}
+
             <div className="flex gap-3">
               <button
                 type="submit"
@@ -1743,6 +1927,7 @@ export function QuizStudioPage() {
           initialTrack={draft.track}
           initialQuery={!draft.track ? (extractExpectedSong(draft) ?? '') : ''}
           onSelect={(track: TrackRef) => {
+            stopTrackPreview();
             setDraft({
               ...draft,
               track,

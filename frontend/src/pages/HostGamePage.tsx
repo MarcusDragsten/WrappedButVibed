@@ -609,6 +609,7 @@ export function HostGamePage() {
         onActivate={spotify.activate}
         onPlayTrack={spotify.playTrack}
         onTogglePlay={spotify.togglePlay}
+        onSkipBy={spotify.skipBy}
         onVolumeChange={spotify.setVolume}
       />
     </div>
