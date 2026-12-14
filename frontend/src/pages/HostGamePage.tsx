@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowRight, Crown, Disc3, Sparkles, Trophy, Users } from 'lucide-react';
+import { ArrowRight, Crown, Disc3, Sparkles, Trophy, Users, Volume2, VolumeX } from 'lucide-react';
 import { wsUrl } from '../api/client';
 import { AnswerShape, PAD_THEMES } from '../components/AnswerShape';
 import { MysteryProfileCard } from '../components/MysteryProfileCard';
@@ -8,6 +8,13 @@ import { QrCodeBox } from '../components/QrCodeBox';
 import { SpotifyPlayerDeck } from '../components/SpotifyPlayerDeck';
 import { useSpotifyPlayer } from '../hooks/useSpotifyPlayer';
 import { CATEGORY_LABELS, type LiveGameState, type LiveTrackPayload } from '../types/models';
+import {
+  COUNTDOWN_SFX_MUTED_KEY,
+  getActiveTimerCue,
+  playIntroCountdownSfx,
+  playTimerTickSfx,
+  unlockCountdownAudio,
+} from '../utils/countdownSfx';
 import {
   getIntroCountdownButtonLabel,
   getIntroCountdownDisplay,
@@ -28,10 +35,22 @@ export function HostGamePage() {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [startCountdown, setStartCountdown] = useState<number | null>(null);
   const [lastActiveTrack, setLastActiveTrack] = useState<LiveTrackPayload | null>(null);
+  const [sfxMuted, setSfxMuted] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(COUNTDOWN_SFX_MUTED_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const wsRef = useRef<WebSocket | null>(null);
   const lastPlayedRef = useRef<string>('');
   const pausedIntroKeyRef = useRef<string>('');
   const pendingStartRef = useRef<boolean>(false);
+  const lastIntroSfxKeyRef = useRef<string>('');
+  const lastTimerSfxRef = useRef<{ questionId: string; second: number | null }>({
+    questionId: '',
+    second: null,
+  });
 
   const spotify = useSpotifyPlayer();
   const {
@@ -97,8 +116,9 @@ export function HostGamePage() {
 
   const handleAdvance = useCallback(() => {
     if (!state || state.phase === 'PODIUM') return;
-    // Unlock SDK audio synchronously inside the host's click/key gesture before the 3-2-1 countdown.
+    // Unlock audio synchronously inside the host's click/key gesture before the 3-2-1 countdown.
     spotifyUnlockAudio();
+    unlockCountdownAudio();
     if (state.phase === 'QUESTION_INTRO') {
       if (isIntroAdvanceBlocked(state.phase, startCountdown, pendingStartRef.current)) return;
       if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
@@ -110,6 +130,40 @@ export function HostGamePage() {
     }
     sendAdvance();
   }, [state, startCountdown, sendAdvance, resetStartCountdown, spotifyUnlockAudio]);
+
+  const handleToggleSfx = useCallback(
+    (e: MouseEvent<HTMLButtonElement>) => {
+      // Blur so Space keeps advancing the quiz instead of re-toggling SFX.
+      e.currentTarget.blur();
+      const nextMuted = !sfxMuted;
+      setSfxMuted(nextMuted);
+      try {
+        window.localStorage.setItem(COUNTDOWN_SFX_MUTED_KEY, String(nextMuted));
+      } catch {
+        // Ignore storage restrictions.
+      }
+      if (!nextMuted) {
+        unlockCountdownAudio();
+        playTimerTickSfx(5);
+      }
+    },
+    [sfxMuted]
+  );
+
+  // Play 3-2-1-GO! intro countdown cues once per (question, countdown) value
+  useEffect(() => {
+    if (state?.phase !== 'QUESTION_INTRO' || startCountdown === null) {
+      lastIntroSfxKeyRef.current = '';
+      return;
+    }
+    const introKey = state.question?.id ?? String(state.question_index);
+    const cueKey = `${introKey}:${startCountdown}`;
+    if (lastIntroSfxKeyRef.current === cueKey) return;
+    lastIntroSfxKeyRef.current = cueKey;
+    if (!sfxMuted) {
+      playIntroCountdownSfx(startCountdown);
+    }
+  }, [state?.phase, state?.question?.id, state?.question_index, startCountdown, sfxMuted]);
 
   // 3-2-1 countdown before opening voting on QUESTION_INTRO
   useEffect(() => {
@@ -165,6 +219,24 @@ export function HostGamePage() {
     const id = window.setInterval(tick, 200);
     return () => window.clearInterval(id);
   }, [state?.phase, state?.question]);
+
+  // Play subtle final-5s clock ticks and time-up chime once per second during QUESTION_ACTIVE
+  useEffect(() => {
+    const q = state?.question;
+    if (state?.phase !== 'QUESTION_ACTIVE' || !q || !q.timer_enabled || secondsLeft === null) {
+      if (state?.phase !== 'QUESTION_ACTIVE') {
+        lastTimerSfxRef.current = { questionId: '', second: null };
+      }
+      return;
+    }
+    const prevSecond =
+      lastTimerSfxRef.current.questionId === q.id ? lastTimerSfxRef.current.second : null;
+    const cue = getActiveTimerCue(secondsLeft, prevSecond);
+    lastTimerSfxRef.current = { questionId: q.id, second: secondsLeft };
+    if (cue && !sfxMuted) {
+      playTimerTickSfx(secondsLeft);
+    }
+  }, [state?.phase, state?.question, secondsLeft, sfxMuted]);
 
   // Retain the currently playing track while on LEADERBOARD / PODIUM
   useEffect(() => {
@@ -289,11 +361,30 @@ export function HostGamePage() {
             </span>
           </div>
 
-          <div className="flex items-center gap-6">
+          <div className="flex items-center gap-4 sm:gap-6">
             <div className="flex items-center gap-2 text-base font-semibold text-[#B3BDB8]">
               <Users className="h-5 w-5 text-[#1ED760]" aria-hidden="true" />
               <span className="tabular-nums-mono">{state.player_count}</span>
             </div>
+            <button
+              type="button"
+              onClick={handleToggleSfx}
+              aria-pressed={!sfxMuted}
+              aria-label={sfxMuted ? 'Unmute countdown sound effects' : 'Mute countdown sound effects'}
+              title={sfxMuted ? 'Countdown SFX muted — click to enable' : 'Countdown SFX on — click to mute'}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-semibold transition-colors ${
+                sfxMuted
+                  ? 'border-[#2A3137] bg-[#0B0D0E] text-[#8B9690] hover:border-[#3D474F] hover:text-[#B3BDB8]'
+                  : 'border-[#3D474F] bg-[#1D2226] text-[#F5F7F5] hover:border-[#1ED760]'
+              }`}
+            >
+              {sfxMuted ? (
+                <VolumeX className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Volume2 className="h-4 w-4 text-[#1ED760]" aria-hidden="true" />
+              )}
+              <span>SFX</span>
+            </button>
             <div className="rounded-lg bg-[#1D2226] border border-[#3D474F] px-3.5 py-1.5 text-sm">
               <span className="text-[#8B9690] mr-2">PIN</span>
               <span className="tabular-nums-mono font-bold tracking-widest text-[#1ED760]">
