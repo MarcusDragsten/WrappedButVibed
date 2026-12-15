@@ -2,12 +2,22 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import {
   clampSeekPosition,
-  playTrackWithTransferRetry,
+  playTrackWithAutoReconnect,
   toggleOrPlayTrackAction,
 } from '../utils/spotifyPlayback';
 
 const SDK_SCRIPT_SRC = 'https://sdk.scdn.co/spotify-player.js';
 const PLAYER_NAME = 'WrappedButVibed Big Screen';
+const CHANNEL_NAME = 'wbv-spotify-player';
+const UNMOUNT_DISCONNECT_GRACE_MS = 1500;
+const TAB_ID =
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function'
+      ? Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) =>
+          b.toString(16).padStart(2, '0')
+        ).join('')
+      : String(Date.now());
 
 interface SpotifyPlaybackState {
   position: number;
@@ -72,6 +82,9 @@ let readyPromise: Promise<string | null> | null = null;
 let sdkLoadPromise: Promise<void> | null = null;
 let connectionGeneration = 0;
 let unloadListenerRegistered = false;
+let activeHookCount = 0;
+let unmountDisconnectTimer: number | null = null;
+let playerChannel: BroadcastChannel | null = null;
 const subscribers = new Set<() => void>();
 
 function notifySubscribers() {
@@ -96,12 +109,61 @@ function getSnapshot(): SpotifyPlayerSnapshot {
   return sharedSnapshot;
 }
 
+function clearUnmountDisconnectTimer() {
+  if (unmountDisconnectTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(unmountDisconnectTimer);
+  }
+  unmountDisconnectTimer = null;
+}
+
+function ensurePlayerChannel(): BroadcastChannel | null {
+  if (playerChannel) return playerChannel;
+  if (typeof BroadcastChannel === 'undefined') return null;
+  try {
+    const channel = new BroadcastChannel(CHANNEL_NAME);
+    channel.addEventListener('message', (event: MessageEvent) => {
+      const data = event.data as { type?: unknown; tabId?: unknown } | null;
+      if (!data || data.type !== 'claim' || data.tabId === TAB_ID) return;
+      if (
+        sharedPlayer ||
+        readyPromise ||
+        sharedSnapshot.deviceId ||
+        sharedSnapshot.status === 'ready' ||
+        sharedSnapshot.status === 'connecting'
+      ) {
+        disconnectSharedPlayer({ resetStatus: true });
+      }
+    });
+    playerChannel = channel;
+    return channel;
+  } catch {
+    return null;
+  }
+}
+
+function claimTabOwnership() {
+  const channel = ensurePlayerChannel();
+  if (!channel) return;
+  try {
+    channel.postMessage({ type: 'claim', tabId: TAB_ID });
+  } catch {
+    // Ignore BroadcastChannel postMessage failures
+  }
+}
+
 function ensureBeforeUnloadCleanup() {
   if (unloadListenerRegistered || typeof window === 'undefined') return;
   unloadListenerRegistered = true;
   window.addEventListener('beforeunload', () => {
+    clearUnmountDisconnectTimer();
     sharedPlayer?.disconnect();
     sharedPlayer = null;
+    try {
+      playerChannel?.close();
+    } catch {
+      // Ignore channel close failures during unload
+    }
+    playerChannel = null;
   });
 }
 
@@ -189,7 +251,8 @@ function unlockAudio(): void {
   }
 }
 
-function disconnectSharedPlayer() {
+function disconnectSharedPlayer(options?: { resetStatus?: boolean }) {
+  clearUnmountDisconnectTimer();
   connectionGeneration += 1;
   readyPromise = null;
   if (sharedPlayer) {
@@ -201,6 +264,7 @@ function disconnectSharedPlayer() {
     sharedPlayer = null;
   }
   setSnapshot({
+    ...(options?.resetStatus ? { status: 'idle' as SdkStatus, statusMessage: '' } : {}),
     deviceId: null,
     isPaused: true,
     currentTrackUri: null,
@@ -210,6 +274,7 @@ function disconnectSharedPlayer() {
 
 function activate(options?: { force?: boolean }): Promise<string | null> {
   ensureBeforeUnloadCleanup();
+  claimTabOwnership();
   const force = Boolean(options?.force);
 
   if (!force && sharedSnapshot.deviceId && sharedPlayer && sharedSnapshot.status === 'ready') {
@@ -311,11 +376,13 @@ function activate(options?: { force?: boolean }): Promise<string | null> {
         resolveReady = resolve;
       });
       const timeoutId = window.setTimeout(() => {
-        if (!settled && gen === connectionGeneration) {
-          setSnapshot({
-            status: 'error',
-            statusMessage: 'Timed out connecting Spotify Web Player.',
-          });
+        if (!settled) {
+          if (gen === connectionGeneration) {
+            setSnapshot({
+              status: 'error',
+              statusMessage: 'Timed out connecting Spotify Web Player.',
+            });
+          }
           finishReady(null);
         }
       }, 15000);
@@ -463,19 +530,21 @@ async function playTrack(
   }
 
   try {
-    const { access_token } = await api.getSpotifyToken();
-    const result = await playTrackWithTransferRetry({
-      accessToken: access_token,
+    const result = await playTrackWithAutoReconnect({
       deviceId: targetDeviceId,
       uri,
       startMs,
+      getAccessToken: async () => (await api.getSpotifyToken()).access_token,
+      reconnectDevice: () => activate({ force: true }),
     });
     if (!result.ok) {
       const msg = result.errorMessage ?? 'Spotify playback failed — try Reconnect or Open in Spotify.';
-      setSnapshot({
-        playbackError: msg,
-        statusMessage: msg,
-      });
+      if (sharedSnapshot.status !== 'non_premium') {
+        setSnapshot({
+          playbackError: msg,
+          statusMessage: msg,
+        });
+      }
       return false;
     }
     setSnapshot({
@@ -547,13 +616,29 @@ export function useSpotifyPlayer() {
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   useEffect(() => {
+    activeHookCount += 1;
+    clearUnmountDisconnectTimer();
     ensureBeforeUnloadCleanup();
+    ensurePlayerChannel();
     // Passively preload SDK script so Spotify.Player is synchronously available on click.
     void loadSdkScript().catch(() => {});
     return () => {
-      // Keep the Spotify Connect device alive across SPA route navigation; only pause audio.
+      activeHookCount = Math.max(0, activeHookCount - 1);
       if (!sharedSnapshot.isPaused) {
         void pause();
+      }
+      if (activeHookCount === 0 && typeof window !== 'undefined') {
+        clearUnmountDisconnectTimer();
+        // Disconnect shortly after leaving all player routes so non-player tabs (e.g. /join) never hold a zombie device.
+        unmountDisconnectTimer = window.setTimeout(() => {
+          unmountDisconnectTimer = null;
+          if (
+            activeHookCount === 0 &&
+            (sharedPlayer || readyPromise || sharedSnapshot.status !== 'idle')
+          ) {
+            disconnectSharedPlayer({ resetStatus: true });
+          }
+        }, UNMOUNT_DISCONNECT_GRACE_MS);
       }
     };
   }, []);

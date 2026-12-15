@@ -7,6 +7,7 @@ import {
   CUE_OFFSET_PRESETS_SEC,
   formatSpotifyPlaybackError,
   getDeckAlertMessage,
+  playTrackWithAutoReconnect,
   playTrackWithTransferRetry,
   safeSpotifyImageUrl,
   spotifyOpenLink,
@@ -226,6 +227,7 @@ test('playTrackWithTransferRetry surfaces Spotify JSON error when retry still fa
     },
   });
   assert.equal(retryFail.ok, false);
+  assert.equal(retryFail.status, 404);
   assert.match(retryFail.errorMessage ?? '', /404/);
   assert.match(retryFail.errorMessage ?? '', /No active device found/);
   assert.match(retryFail.errorMessage ?? '', /NO_ACTIVE_DEVICE/);
@@ -249,8 +251,95 @@ test('playTrackWithTransferRetry surfaces Spotify JSON error when retry still fa
   });
   assert.equal(calls401, 1);
   assert.equal(authFail.ok, false);
+  assert.equal(authFail.status, 401);
   assert.match(authFail.errorMessage ?? '', /401/);
   assert.match(authFail.errorMessage ?? '', /expired/i);
+});
+
+test('playTrackWithAutoReconnect reconnects once and succeeds on stale-device 404', async () => {
+  const playDevices = [];
+  const waited = [];
+  let tokenCount = 0;
+  let reconnectCount = 0;
+
+  const res = await playTrackWithAutoReconnect({
+    deviceId: 'dev-stale',
+    uri: 'spotify:track:round1',
+    startMs: 15000,
+    getAccessToken: async () => `tok-${++tokenCount}`,
+    reconnectDevice: async () => {
+      reconnectCount += 1;
+      return 'dev-fresh';
+    },
+    waitMs: async (ms) => {
+      waited.push(ms);
+    },
+    fetchImpl: async (url) => {
+      const target = String(url);
+      if (target.includes('/me/player/play')) {
+        const device = new URL(target).searchParams.get('device_id');
+        playDevices.push(device);
+        if (device === 'dev-stale') {
+          return new Response(
+            JSON.stringify({ error: { status: 404, message: 'Device not found' } }),
+            { status: 404 }
+          );
+        }
+        return new Response(null, { status: 204 });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.reconnected, true);
+  assert.equal(reconnectCount, 1);
+  assert.equal(tokenCount, 2);
+  assert.deepEqual(playDevices, ['dev-stale', 'dev-stale', 'dev-fresh']);
+  assert.deepEqual(waited, [400, 300]);
+});
+
+test('playTrackWithAutoReconnect stops after one reconnect if 404 persists and never reconnects on 401/403', async () => {
+  let reconnectCalls = 0;
+  const persistent404 = await playTrackWithAutoReconnect({
+    deviceId: 'dev-1',
+    uri: 'spotify:track:t4',
+    startMs: 0,
+    getAccessToken: async () => 'tok',
+    reconnectDevice: async () => {
+      reconnectCalls += 1;
+      return `dev-reconnected-${reconnectCalls}`;
+    },
+    waitMs: async () => {},
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ error: { status: 404, message: 'Device not found' } }), {
+        status: 404,
+      }),
+  });
+  assert.equal(persistent404.ok, false);
+  assert.equal(persistent404.status, 404);
+  assert.equal(persistent404.reconnected, true);
+  assert.equal(reconnectCalls, 1);
+
+  for (const status of [401, 403]) {
+    let authReconnects = 0;
+    const res = await playTrackWithAutoReconnect({
+      deviceId: 'dev-1',
+      uri: 'spotify:track:t5',
+      startMs: 0,
+      getAccessToken: async () => 'tok',
+      reconnectDevice: async () => {
+        authReconnects += 1;
+        return 'dev-new';
+      },
+      waitMs: async () => {},
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ error: { status, message: 'Forbidden' } }), { status }),
+    });
+    assert.equal(res.ok, false);
+    assert.equal(res.status, status);
+    assert.equal(authReconnects, 0);
+  }
 });
 
 test('toggleOrPlayTrackAction plays track when state is null, URI mismatches, or togglePlay rejects', async () => {
@@ -385,6 +474,9 @@ test('shared Spotify player keeps device alive on route unmount and surfaces err
   const hookSrc = readFileSync(new URL('../src/hooks/useSpotifyPlayer.ts', import.meta.url), 'utf8');
   assert.match(hookSrc, /useSyncExternalStore/);
   assert.match(hookSrc, /beforeunload/);
+  assert.match(hookSrc, /BroadcastChannel/);
+  assert.match(hookSrc, /UNMOUNT_DISCONNECT_GRACE_MS/);
+  assert.match(hookSrc, /playTrackWithAutoReconnect/);
   assert.match(hookSrc, /\breconnect,/);
   assert.match(hookSrc, /\bunlockAudio,/);
   assert.match(hookSrc, /\btoggleOrPlayTrack,/);

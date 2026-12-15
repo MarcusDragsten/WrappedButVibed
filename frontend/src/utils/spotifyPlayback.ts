@@ -148,8 +148,10 @@ export interface PlayTrackRequestParams {
 
 export interface PlayTrackResult {
   ok: boolean;
+  status?: number;
   errorMessage?: string;
   transferred?: boolean;
+  reconnected?: boolean;
 }
 
 async function safeReadResponseText(res: Response): Promise<string> {
@@ -207,6 +209,7 @@ export async function playTrackWithTransferRetry({
       const retryText = await safeReadResponseText(retryRes);
       return {
         ok: false,
+        status: retryRes.status,
         transferred: true,
         errorMessage: formatSpotifyPlaybackError(retryRes.status, retryText),
       };
@@ -215,6 +218,7 @@ export async function playTrackWithTransferRetry({
     const bodyText = await safeReadResponseText(res);
     return {
       ok: false,
+      status: res.status,
       errorMessage: formatSpotifyPlaybackError(res.status, bodyText),
     };
   } catch {
@@ -223,6 +227,62 @@ export async function playTrackWithTransferRetry({
       errorMessage: 'Spotify playback failed: network error. Try Reconnect or Open in Spotify.',
     };
   }
+}
+
+export interface PlayTrackWithAutoReconnectParams {
+  deviceId: string;
+  uri: string;
+  startMs: number;
+  getAccessToken: () => Promise<string>;
+  reconnectDevice: () => Promise<string | null>;
+  fetchImpl?: typeof fetch;
+  waitMs?: (ms: number) => Promise<void>;
+  retryDelayMs?: number;
+  reconnectDelayMs?: number;
+}
+
+export async function playTrackWithAutoReconnect({
+  deviceId,
+  uri,
+  startMs,
+  getAccessToken,
+  reconnectDevice,
+  fetchImpl = fetch,
+  waitMs = defaultWaitMs,
+  retryDelayMs = 400,
+  reconnectDelayMs = 300,
+}: PlayTrackWithAutoReconnectParams): Promise<PlayTrackResult> {
+  const accessToken = await getAccessToken();
+  const first = await playTrackWithTransferRetry({
+    accessToken,
+    deviceId,
+    uri,
+    startMs,
+    fetchImpl,
+    waitMs,
+    retryDelayMs,
+  });
+  if (first.ok || first.status !== 404) {
+    return first;
+  }
+
+  const freshDeviceId = await reconnectDevice();
+  if (!freshDeviceId) {
+    return first;
+  }
+
+  await waitMs(reconnectDelayMs);
+  const freshToken = await getAccessToken();
+  const retry = await playTrackWithTransferRetry({
+    accessToken: freshToken,
+    deviceId: freshDeviceId,
+    uri,
+    startMs,
+    fetchImpl,
+    waitMs,
+    retryDelayMs,
+  });
+  return { ...retry, reconnected: true };
 }
 
 export interface ToggleOrPlayPlayerLike {
