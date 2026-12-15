@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+from contextlib import suppress
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 
@@ -99,13 +100,20 @@ async def host_ws(
 
     await websocket.accept()
     hub.attach_host(room.pin, websocket)
-    await websocket.send_json(room.build_state_payload(for_host=True))
 
     try:
+        await websocket.send_json(room.build_state_payload(for_host=True))
         while True:
-            msg = await websocket.receive_json()
+            try:
+                msg = await websocket.receive_json()
+            except (ValueError, KeyError):
+                continue
+            if not isinstance(msg, dict):
+                continue
             msg_type = msg.get("type")
-            if msg_type == "advance":
+            if msg_type == "ping":
+                await websocket.send_json({"type": "pong"})
+            elif msg_type == "advance":
                 try:
                     room.advance_phase()
                 except ValueError as exc:
@@ -123,7 +131,7 @@ async def host_ws(
                 games.close_room(room.pin)
                 await websocket.send_json({"type": "closed"})
                 break
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, RuntimeError, OSError):
         pass
     finally:
         hub.detach_host(room.pin, websocket)
@@ -153,12 +161,20 @@ async def player_ws(
     await websocket.accept()
     player.connected = True
     hub.attach_player(room.pin, player.id, websocket)
-    await hub.broadcast_state(room)
 
     try:
+        await hub.broadcast_state(room)
         while True:
-            msg = await websocket.receive_json()
-            if msg.get("type") == "answer":
+            try:
+                msg = await websocket.receive_json()
+            except (ValueError, KeyError):
+                continue
+            if not isinstance(msg, dict):
+                continue
+            msg_type = msg.get("type")
+            if msg_type == "ping":
+                await websocket.send_json({"type": "pong"})
+            elif msg_type == "answer":
                 try:
                     room.submit_answer(
                         player.id,
@@ -169,9 +185,10 @@ async def player_ws(
                     await websocket.send_json({"type": "error", "message": str(exc)})
                     continue
                 await hub.broadcast_state(room)
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, RuntimeError, OSError):
         pass
     finally:
-        hub.detach_player(room.pin, player.id, websocket)
-        room.set_connected(player.id, False)
-        await hub.broadcast_state(room)
+        if hub.detach_player(room.pin, player.id, websocket):
+            room.set_connected(player.id, False)
+            with suppress(Exception):
+                await hub.broadcast_state(room)
