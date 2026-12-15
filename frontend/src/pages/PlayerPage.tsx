@@ -1,6 +1,6 @@
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { CheckCircle2, Crown, Disc3, Trophy, XCircle } from 'lucide-react';
+import { CheckCircle2, Crown, Disc3, Trophy, WifiOff, XCircle } from 'lucide-react';
 import { api, wsUrl } from '../api/client';
 import { AnswerShape, PAD_THEMES } from '../components/AnswerShape';
 import type { LiveGameState } from '../types/models';
@@ -9,6 +9,11 @@ import {
   getUnlockedClues,
   TOTAL_CLUE_STAGES,
 } from '../utils/profileClues';
+import {
+  getReconnectDelayMs,
+  isTerminalWsCloseCode,
+  WS_PING_INTERVAL_MS,
+} from '../utils/wsReconnect';
 
 export function PlayerPage() {
   const { pin: paramPin } = useParams();
@@ -19,56 +24,198 @@ export function PlayerPage() {
   const [joinedPin, setJoinedPin] = useState('');
   const [reconnectToken, setReconnectToken] = useState('');
   const [state, setState] = useState<LiveGameState | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<'connected' | 'reconnecting'>('connected');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   const [numericGuess, setNumericGuess] = useState<number>(0);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const wsRef = useRef<WebSocket | null>(null);
+  const reconnectNowRef = useRef<(() => void) | null>(null);
 
-  const connectSocket = useCallback((roomPin: string, token: string) => {
-    wsRef.current?.close();
-    const ws = new WebSocket(wsUrl(`/ws/player/${roomPin}?token=${encodeURIComponent(token)}`));
-    wsRef.current = ws;
-    ws.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data);
-      if (msg.type === 'state') {
-        setState(msg as LiveGameState);
-        setError('');
-      } else if (msg.type === 'error') {
-        setError(msg.message);
-      }
-    };
-    ws.onclose = (ev) => {
-      if (ev.code === 4404 || ev.code === 4401) {
-        sessionStorage.removeItem(`wbv_player_${roomPin}`);
-        setJoinedPin('');
-        setState(null);
-        setError('Room closed or session expired.');
-      }
-    };
-  }, []);
-
-  // Auto-reconnect if player already joined this PIN before lock/refresh
+  // Auto-rejoin from sessionStorage when landing on /join/:pin after lock or refresh
   useEffect(() => {
     const clean = (paramPin ?? '').toUpperCase();
     if (!clean) return;
     setPinInput(clean);
+    if (joinedPin === clean && reconnectToken) return;
     const saved = sessionStorage.getItem(`wbv_player_${clean}`);
-    if (saved) {
-      api
-        .joinGame(clean, '', saved)
-        .then((res) => {
-          setJoinedPin(res.pin);
-          setReconnectToken(res.reconnect_token);
-          connectSocket(res.pin, res.reconnect_token);
-        })
-        .catch(() => {
-          sessionStorage.removeItem(`wbv_player_${clean}`);
-        });
+    if (!saved) return;
+    let cancelled = false;
+    api
+      .joinGame(clean, '', saved)
+      .then((res) => {
+        if (cancelled) return;
+        setJoinedPin(res.pin);
+        setReconnectToken(res.reconnect_token);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        sessionStorage.removeItem(`wbv_player_${clean}`);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [paramPin, joinedPin, reconnectToken]);
+
+  // Own the player WebSocket lifecycle, keepalive ping, and auto-reconnect
+  useEffect(() => {
+    if (!joinedPin || !reconnectToken) {
+      reconnectNowRef.current = null;
+      setConnectionStatus('connected');
+      return;
     }
-    return () => wsRef.current?.close();
-  }, [paramPin, connectSocket]);
+
+    let disposed = false;
+    let attempt = 0;
+    let reconnectTimer: number | null = null;
+    let pingTimer: number | null = null;
+    let activeWs: WebSocket | null = null;
+
+    const clearReconnectTimer = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    };
+
+    const clearPingTimer = () => {
+      if (pingTimer !== null) {
+        window.clearInterval(pingTimer);
+        pingTimer = null;
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (disposed || reconnectTimer !== null) return;
+      const delay = getReconnectDelayMs(attempt);
+      attempt += 1;
+      setConnectionStatus('reconnecting');
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        openSocket();
+      }, delay);
+    };
+
+    const openSocket = () => {
+      if (disposed) return;
+      clearReconnectTimer();
+      clearPingTimer();
+      if (activeWs) {
+        activeWs.onopen = null;
+        activeWs.onmessage = null;
+        activeWs.onerror = null;
+        activeWs.onclose = null;
+        if (
+          activeWs.readyState === WebSocket.OPEN ||
+          activeWs.readyState === WebSocket.CONNECTING
+        ) {
+          activeWs.close();
+        }
+        activeWs = null;
+      }
+
+      const ws = new WebSocket(
+        wsUrl(`/ws/player/${joinedPin}?token=${encodeURIComponent(reconnectToken)}`)
+      );
+      activeWs = ws;
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        if (disposed || activeWs !== ws) return;
+        attempt = 0;
+        setConnectionStatus('connected');
+        clearPingTimer();
+        pingTimer = window.setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'ping' }));
+          }
+        }, WS_PING_INTERVAL_MS);
+      };
+
+      ws.onmessage = (ev) => {
+        if (disposed || activeWs !== ws) return;
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(ev.data) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        if (msg.type === 'pong') return;
+        if (msg.type === 'state') {
+          attempt = 0;
+          setConnectionStatus('connected');
+          setState(msg as unknown as LiveGameState);
+          setError('');
+        } else if (msg.type === 'error' && typeof msg.message === 'string') {
+          setError(msg.message);
+        }
+      };
+
+      ws.onclose = (ev) => {
+        if (disposed || activeWs !== ws) return;
+        clearPingTimer();
+        activeWs = null;
+        if (wsRef.current === ws) {
+          wsRef.current = null;
+        }
+        if (isTerminalWsCloseCode(ev.code)) {
+          sessionStorage.removeItem(`wbv_player_${joinedPin}`);
+          setJoinedPin('');
+          setReconnectToken('');
+          setState(null);
+          setConnectionStatus('connected');
+          setError('Room closed or session expired.');
+          return;
+        }
+        scheduleReconnect();
+      };
+    };
+
+    const reconnectImmediately = () => {
+      if (disposed) return;
+      if (
+        !activeWs ||
+        activeWs.readyState === WebSocket.CLOSED ||
+        activeWs.readyState === WebSocket.CLOSING
+      ) {
+        clearReconnectTimer();
+        setConnectionStatus('reconnecting');
+        openSocket();
+      }
+    };
+
+    reconnectNowRef.current = reconnectImmediately;
+
+    const onOnline = () => reconnectImmediately();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        reconnectImmediately();
+      }
+    };
+
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    openSocket();
+
+    return () => {
+      disposed = true;
+      reconnectNowRef.current = null;
+      clearReconnectTimer();
+      clearPingTimer();
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (activeWs) {
+        activeWs.onopen = null;
+        activeWs.onmessage = null;
+        activeWs.onerror = null;
+        activeWs.onclose = null;
+        activeWs.close();
+        activeWs = null;
+      }
+      wsRef.current = null;
+    };
+  }, [joinedPin, reconnectToken]);
 
   // Reset numeric slider midpoint when a new numeric question starts
   useEffect(() => {
@@ -110,7 +257,6 @@ export function PlayerPage() {
       if (paramPin?.toUpperCase() !== res.pin) {
         navigate(`/join/${res.pin}`, { replace: true });
       }
-      connectSocket(res.pin, res.reconnect_token);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not join game.');
     } finally {
@@ -118,13 +264,24 @@ export function PlayerPage() {
     }
   }
 
+  function sendAnswer(payload: { option_index?: number; numeric_value?: number }) {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setConnectionStatus('reconnecting');
+      setError('Reconnecting — tap again in a second');
+      reconnectNowRef.current?.();
+      return;
+    }
+    ws.send(JSON.stringify({ type: 'answer', ...payload }));
+  }
+
   function submitChoice(optionIndex: number) {
-    wsRef.current?.send(JSON.stringify({ type: 'answer', option_index: optionIndex }));
+    sendAnswer({ option_index: optionIndex });
   }
 
   function submitNumeric(e: FormEvent) {
     e.preventDefault();
-    wsRef.current?.send(JSON.stringify({ type: 'answer', numeric_value: numericGuess }));
+    sendAnswer({ numeric_value: numericGuess });
   }
 
   if (!joinedPin || !reconnectToken) {
@@ -226,6 +383,17 @@ export function PlayerPage() {
           )}
         </div>
       </header>
+
+      {connectionStatus === 'reconnecting' && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-center gap-2 border-b border-[#F5B82E]/40 bg-[#F5B82E]/15 px-4 py-2 text-sm font-semibold text-[#F5B82E]"
+        >
+          <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Reconnecting to game…</span>
+        </div>
+      )}
 
       <main className="mx-auto flex w-full max-w-lg flex-1 flex-col justify-center p-5 space-y-6">
         {error && (

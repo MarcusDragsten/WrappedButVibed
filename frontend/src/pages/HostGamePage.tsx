@@ -1,6 +1,6 @@
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowRight, Crown, Disc3, Sparkles, Trophy, Users, Volume2, VolumeX } from 'lucide-react';
+import { ArrowRight, Crown, Disc3, Sparkles, Trophy, Users, Volume2, VolumeX, WifiOff } from 'lucide-react';
 import { wsUrl } from '../api/client';
 import { AnswerShape, PAD_THEMES } from '../components/AnswerShape';
 import { MysteryProfileCard } from '../components/MysteryProfileCard';
@@ -25,12 +25,18 @@ import {
   stepIntroCountdown,
 } from '../utils/hostCountdown';
 import { computeUnlockedClueStage } from '../utils/profileClues';
+import {
+  getReconnectDelayMs,
+  isTerminalWsCloseCode,
+  WS_PING_INTERVAL_MS,
+} from '../utils/wsReconnect';
 
 export function HostGamePage() {
   const { pin = '' } = useParams();
   const cleanPin = pin.toUpperCase();
   const [state, setState] = useState<LiveGameState | null>(null);
   const [wsError, setWsError] = useState('');
+  const [connectionStatus, setConnectionStatus] = useState<'connected' | 'reconnecting'>('connected');
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [startCountdown, setStartCountdown] = useState<number | null>(null);
@@ -43,6 +49,7 @@ export function HostGamePage() {
     }
   });
   const wsRef = useRef<WebSocket | null>(null);
+  const reconnectNowRef = useRef<(() => void) | null>(null);
   const lastPlayedRef = useRef<string>('');
   const pausedIntroKeyRef = useRef<string>('');
   const pendingStartRef = useRef<boolean>(false);
@@ -73,35 +80,171 @@ export function HostGamePage() {
       setWsError('Missing host token for this room. Launch the game from Host Studio.');
       return;
     }
-    const ws = new WebSocket(wsUrl(`/ws/host/${cleanPin}?token=${encodeURIComponent(token)}`));
-    wsRef.current = ws;
 
-    ws.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data);
-      if (msg.type === 'state') {
-        setState(msg as LiveGameState);
-      } else if (msg.type === 'error') {
+    let disposed = false;
+    let attempt = 0;
+    let reconnectTimer: number | null = null;
+    let pingTimer: number | null = null;
+    let activeWs: WebSocket | null = null;
+
+    const clearReconnectTimer = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    };
+
+    const clearPingTimer = () => {
+      if (pingTimer !== null) {
+        window.clearInterval(pingTimer);
+        pingTimer = null;
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (disposed || reconnectTimer !== null) return;
+      const delay = getReconnectDelayMs(attempt);
+      attempt += 1;
+      setConnectionStatus('reconnecting');
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        openSocket();
+      }, delay);
+    };
+
+    const openSocket = () => {
+      if (disposed) return;
+      clearReconnectTimer();
+      clearPingTimer();
+      if (activeWs) {
+        activeWs.onopen = null;
+        activeWs.onmessage = null;
+        activeWs.onerror = null;
+        activeWs.onclose = null;
+        if (
+          activeWs.readyState === WebSocket.OPEN ||
+          activeWs.readyState === WebSocket.CONNECTING
+        ) {
+          activeWs.close();
+        }
+        activeWs = null;
+      }
+
+      const ws = new WebSocket(wsUrl(`/ws/host/${cleanPin}?token=${encodeURIComponent(token)}`));
+      activeWs = ws;
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        if (disposed || activeWs !== ws) return;
+        attempt = 0;
+        setConnectionStatus('connected');
+        setWsError('');
+        clearPingTimer();
+        pingTimer = window.setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'ping' }));
+          }
+        }, WS_PING_INTERVAL_MS);
+      };
+
+      ws.onmessage = (ev) => {
+        if (disposed || activeWs !== ws) return;
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(ev.data) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        if (msg.type === 'pong') return;
+        if (msg.type === 'state') {
+          attempt = 0;
+          setConnectionStatus('connected');
+          setWsError('');
+          setState(msg as unknown as LiveGameState);
+        } else if (msg.type === 'error' && typeof msg.message === 'string') {
+          resetStartCountdown();
+          setWsError(msg.message);
+        } else if (msg.type === 'closed') {
+          disposed = true;
+          clearReconnectTimer();
+          clearPingTimer();
+        }
+      };
+
+      ws.onerror = () => {
         resetStartCountdown();
-        setWsError(msg.message);
+      };
+
+      ws.onclose = (ev) => {
+        resetStartCountdown();
+        if (disposed || activeWs !== ws) return;
+        clearPingTimer();
+        activeWs = null;
+        if (wsRef.current === ws) {
+          wsRef.current = null;
+        }
+        if (isTerminalWsCloseCode(ev.code)) {
+          setConnectionStatus('connected');
+          setState(null);
+          setWsError(
+            ev.code === 4404 ? 'Room not found or has ended.' : 'Invalid or expired host session.'
+          );
+          return;
+        }
+        scheduleReconnect();
+      };
+    };
+
+    const reconnectImmediately = () => {
+      if (disposed) return;
+      if (
+        !activeWs ||
+        activeWs.readyState === WebSocket.CLOSED ||
+        activeWs.readyState === WebSocket.CLOSING
+      ) {
+        clearReconnectTimer();
+        setConnectionStatus('reconnecting');
+        openSocket();
       }
     };
-    ws.onerror = () => {
-      resetStartCountdown();
-      setWsError('Lost WebSocket connection to room.');
-    };
-    ws.onclose = (ev) => {
-      resetStartCountdown();
-      if (ev.code === 4401) {
-        setWsError('Invalid or expired host session.');
+
+    reconnectNowRef.current = reconnectImmediately;
+
+    const onOnline = () => reconnectImmediately();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        reconnectImmediately();
       }
     };
-    return () => ws.close();
+
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    openSocket();
+
+    return () => {
+      disposed = true;
+      reconnectNowRef.current = null;
+      clearReconnectTimer();
+      clearPingTimer();
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (activeWs) {
+        activeWs.onopen = null;
+        activeWs.onmessage = null;
+        activeWs.onerror = null;
+        activeWs.onclose = null;
+        activeWs.close();
+        activeWs = null;
+      }
+      wsRef.current = null;
+    };
   }, [cleanPin, resetStartCountdown]);
 
   const sendAdvance = useCallback((): boolean => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       resetStartCountdown();
+      reconnectNowRef.current?.();
       return false;
     }
     ws.send(JSON.stringify({ type: 'advance' }));
@@ -321,7 +464,9 @@ export function HostGamePage() {
   if (!state) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#0B0D0E] text-xl text-[#B3BDB8]">
-        Connecting to room {cleanPin}...
+        {connectionStatus === 'reconnecting'
+          ? `Reconnecting to room ${cleanPin}…`
+          : `Connecting to room ${cleanPin}...`}
       </div>
     );
   }
@@ -414,6 +559,17 @@ export function HostGamePage() {
           </div>
         </div>
       </header>
+
+      {connectionStatus === 'reconnecting' && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-center gap-2 border-b border-[#F5B82E]/40 bg-[#F5B82E]/15 px-6 py-2 text-sm font-semibold text-[#F5B82E]"
+        >
+          <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Reconnecting to room…</span>
+        </div>
+      )}
 
       <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col justify-center px-8 py-10">
         {state.phase === 'LOBBY' && (

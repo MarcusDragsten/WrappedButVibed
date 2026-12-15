@@ -524,3 +524,164 @@ def test_generate_questions_auto_searches_spotify_when_connected(tmp_path: Path)
         assert all(q["track"] is None for q in res_off.json())
 
 
+def test_ws_hub_broadcast_runs_concurrently_and_evicts_only_stalled_socket() -> None:
+    import time
+
+    from wrapped_quiz.application.game_service import GameRoom
+    from wrapped_quiz.domain.entities import Quiz
+    from wrapped_quiz.infrastructure.ws_hub import WebSocketHub
+
+    class FakeWS:
+        def __init__(self, *, hang: bool = False, on_hang_start: asyncio.Event | None = None):
+            self.hang = hang
+            self.on_hang_start = on_hang_start
+            self.sent: list[dict] = []
+            self.sent_at: float | None = None
+            self.closed = False
+
+        async def send_json(self, payload: dict) -> None:
+            if self.hang:
+                if self.on_hang_start is not None:
+                    self.on_hang_start.set()
+                await asyncio.Event().wait()
+            self.sent.append(payload)
+            self.sent_at = time.monotonic()
+
+        async def close(self) -> None:
+            self.closed = True
+
+    async def _run() -> None:
+        quiz = Quiz(
+            id="q1",
+            host_id="host1",
+            title="Live Stress Quiz",
+            intake_token="tok",
+            submissions_open=False,
+            created_at=datetime.now(UTC),
+        )
+        room = GameRoom(pin="STRESS", quiz=quiz, questions=[], host_token="host-tok")
+        p_fast = room.join_player("FastPhone")
+        p_slow = room.join_player("LockedPhone")
+        p_reconn = room.join_player("ReconnectingPhone")
+
+        hub = WebSocketHub(send_timeout=0.08)
+        host_ws = FakeWS()
+        fast_ws = FakeWS()
+        slow_ws = FakeWS()
+        reconn_started = asyncio.Event()
+        stale_reconn_ws = FakeWS(hang=True, on_hang_start=reconn_started)
+        fresh_reconn_ws = FakeWS()
+
+        hub.attach_host(room.pin, host_ws)
+        hub.attach_player(room.pin, p_fast.id, fast_ws)
+        hub.attach_player(room.pin, p_slow.id, slow_ws)
+        hub.attach_player(room.pin, p_reconn.id, stale_reconn_ws)
+        slow_ws.hang = True
+
+        async def _swap_reconnecting_socket() -> None:
+            await reconn_started.wait()
+            hub.attach_player(room.pin, p_reconn.id, fresh_reconn_ws)
+
+        t0 = time.monotonic()
+        await asyncio.gather(hub.broadcast_state(room), _swap_reconnecting_socket())
+        elapsed = time.monotonic() - t0
+
+        # Healthy sockets receive payloads concurrently before the stalled sockets time out
+        assert len(host_ws.sent) == 1
+        assert len(fast_ws.sent) == 1
+        assert host_ws.sent_at is not None and (host_ws.sent_at - t0) < 0.05
+        assert fast_ws.sent_at is not None and (fast_ws.sent_at - t0) < 0.05
+        # Two stalled sockets time out concurrently (~0.08s), not sequentially (~0.16s+)
+        assert elapsed < 0.25
+
+        # Stalled socket with no replacement is evicted, closed, and marked disconnected
+        assert slow_ws.closed is True
+        assert room.players[p_slow.id].connected is False
+        assert hub.detach_player(room.pin, p_slow.id, slow_ws) is False
+
+        # Healthy player remains attached and connected
+        assert room.players[p_fast.id].connected is True
+        assert hub.detach_player(room.pin, p_fast.id, fast_ws) is True
+
+        # Stale socket that timed out after a newer socket attached must NOT clobber the new one
+        assert stale_reconn_ws.closed is True
+        assert room.players[p_reconn.id].connected is True
+        assert hub.detach_player(room.pin, p_reconn.id, stale_reconn_ws) is False
+        assert hub.detach_player(room.pin, p_reconn.id, fresh_reconn_ws) is True
+
+    asyncio.run(_run())
+
+
+def test_player_reconnect_and_ping_pong_websockets(tmp_path: Path) -> None:
+    app = _make_app(tmp_path)
+    with TestClient(app) as client:
+        assert (
+            client.post(
+                "/api/auth/dev-login",
+                json={"passphrase": "secret-pass", "display_name": "DJ Ping"},
+            ).status_code
+            == 200
+        )
+        quiz = client.post("/api/quizzes", json={"title": "WS Reliability Quiz"}).json()
+        for payload in [
+            {"nickname": "Astrid", "top_songs": ["Midnight City"], "minutes_listened": 42000},
+            {"nickname": "Henrik", "top_songs": ["Bohemian Rhapsody"], "minutes_listened": 68000},
+        ]:
+            sr = client.post(f"/api/intake/{quiz['intake_token']}", json=payload)
+            assert sr.status_code == 201
+        assert (
+            client.post(
+                f"/api/quizzes/{quiz['id']}/questions/generate",
+                json={"max_questions": 2, "replace_existing": True, "seed": 1},
+            ).status_code
+            == 200
+        )
+        game = client.post("/api/games", json={"quiz_id": quiz["id"]}).json()
+        pin = game["pin"]
+        host_token = game["host_token"]
+
+        join = client.post(f"/api/games/{pin}/join", json={"nickname": "Nora"}).json()
+        player_id = join["player_id"]
+        reconnect_token = join["reconnect_token"]
+
+        with client.websocket_connect(f"/ws/host/{pin}?token={host_token}") as host_ws:
+            assert host_ws.receive_json()["phase"] == "LOBBY"
+
+            # Connect old socket, then reconnect with a new socket BEFORE old socket closes
+            old_cm = client.websocket_connect(f"/ws/player/{pin}?token={reconnect_token}")
+            old_ws = old_cm.__enter__()
+            assert old_ws.receive_json()["phase"] == "LOBBY"
+            assert host_ws.receive_json()["players"][0]["connected"] is True
+
+            with client.websocket_connect(f"/ws/player/{pin}?token={reconnect_token}") as new_ws:
+                assert new_ws.receive_json()["phase"] == "LOBBY"
+                assert host_ws.receive_json()["players"][0]["connected"] is True
+
+                # Closing stale old socket must NOT mark player disconnected or broadcast disconnect
+                old_cm.__exit__(None, None, None)
+
+                room = app.state.game_manager.get_room(pin)
+                assert room is not None
+                assert room.players[player_id].connected is True
+
+                # Ping/pong works on both host & player sockets without broadcasting room state,
+                # and malformed frames are safely ignored.
+                host_ws.send_text("not-valid-json")
+                host_ws.send_json([1, 2, 3])
+                host_ws.send_json({"type": "ping"})
+                assert host_ws.receive_json() == {"type": "pong"}
+
+                new_ws.send_text("{bad")
+                new_ws.send_json({"type": "ping"})
+                assert new_ws.receive_json() == {"type": "pong"}
+
+                # Next broadcast reaches both host and the surviving new player socket immediately
+                host_ws.send_json({"type": "advance"})
+                h_state = host_ws.receive_json()
+                p_state = new_ws.receive_json()
+                assert h_state["phase"] == "QUESTION_INTRO"
+                assert h_state["players"][0]["connected"] is True
+                assert p_state["phase"] == "QUESTION_INTRO"
+
+
+
