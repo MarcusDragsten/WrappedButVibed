@@ -191,6 +191,60 @@ class QuizService:
         subs = await self._submissions.list_by_quiz(quiz_id)
         return quiz, compute_team_wrapped(subs)
 
+    async def enable_wrapped_share(self, quiz_id: str, host_id: str) -> Quiz:
+        quiz = await self.get_quiz_for_host(quiz_id, host_id)
+        if quiz.wrapped_share_token:
+            return quiz
+        quiz.wrapped_share_token = secrets.token_urlsafe(18)
+        quiz.updated_at = datetime.now(UTC)
+        return await self._quizzes.update(quiz)
+
+    async def disable_wrapped_share(self, quiz_id: str, host_id: str) -> Quiz:
+        quiz = await self.get_quiz_for_host(quiz_id, host_id)
+        if quiz.wrapped_share_token is None:
+            return quiz
+        quiz.wrapped_share_token = None
+        quiz.updated_at = datetime.now(UTC)
+        return await self._quizzes.update(quiz)
+
+    async def get_shared_team_wrapped(
+        self, token: str
+    ) -> tuple[Quiz, TeamWrappedStats, list[ResolvedMixtapeItem]]:
+        clean = token.strip()
+        if not clean:
+            raise NotFoundError("Shared Team Wrapped link not found.")
+        quiz = await self._quizzes.get_by_wrapped_share_token(clean)
+        if quiz is None:
+            raise NotFoundError("Shared Team Wrapped link not found.")
+        subs = await self._submissions.list_by_quiz(quiz.id)
+        stats = compute_team_wrapped(subs)
+        # Reuse already-saved question track artwork/links without live host Spotify calls.
+        questions = await self._questions.list_by_quiz(quiz.id)
+        saved_tracks = [q.track for q in questions if q.track is not None]
+        resolved_mixtape: list[ResolvedMixtapeItem] = []
+        if saved_tracks:
+            for entry in stats.mixtape_entries:
+                matched_track = (
+                    match_track(entry.top_song, saved_tracks, fallback_top_result=False)
+                    if entry.top_song
+                    else None
+                )
+                album_image_url: str | None = None
+                if entry.top_album:
+                    matched_album = match_album_track(entry.top_album, saved_tracks)
+                    if matched_album and matched_album.album_image_url:
+                        album_image_url = matched_album.album_image_url
+                if matched_track is not None or album_image_url is not None:
+                    resolved_mixtape.append(
+                        ResolvedMixtapeItem(
+                            submission_id=entry.submission_id,
+                            nickname=entry.nickname,
+                            track=matched_track,
+                            album_image_url=album_image_url,
+                        )
+                    )
+        return quiz, stats, resolved_mixtape
+
     async def resolve_team_mixtape(
         self,
         quiz_id: str,

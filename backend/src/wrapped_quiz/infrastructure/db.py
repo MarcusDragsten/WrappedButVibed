@@ -62,6 +62,9 @@ class QuizORM(Base):
     host_id: Mapped[str] = mapped_column(String(128), index=True)
     title: Mapped[str] = mapped_column(String(160))
     intake_token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    wrapped_share_token: Mapped[str | None] = mapped_column(
+        String(64), unique=True, index=True, nullable=True
+    )
     submissions_open: Mapped[bool] = mapped_column(Boolean, default=True)
     scoring_json: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -108,11 +111,25 @@ class QuestionORM(Base):
 
 def _apply_additive_migrations(sync_conn: Connection) -> None:
     inspector = inspect(sync_conn)
-    if "questions" not in inspector.get_table_names():
-        return
-    columns = {col["name"] for col in inspector.get_columns("questions")}
-    if "extra_json" not in columns:
-        sync_conn.execute(text("ALTER TABLE questions ADD COLUMN extra_json JSON"))
+    table_names = set(inspector.get_table_names())
+    if "questions" in table_names:
+        question_columns = {col["name"] for col in inspector.get_columns("questions")}
+        if "extra_json" not in question_columns:
+            sync_conn.execute(text("ALTER TABLE questions ADD COLUMN extra_json JSON"))
+    if "quizzes" in table_names:
+        quiz_columns = {col["name"] for col in inspector.get_columns("quizzes")}
+        if "wrapped_share_token" not in quiz_columns:
+            sync_conn.execute(
+                text("ALTER TABLE quizzes ADD COLUMN wrapped_share_token VARCHAR(64)")
+            )
+        quiz_indexes = {idx["name"] for idx in inspector.get_indexes("quizzes")}
+        if "ix_quizzes_wrapped_share_token" not in quiz_indexes:
+            sync_conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_quizzes_wrapped_share_token "
+                    "ON quizzes (wrapped_share_token)"
+                )
+            )
 
 
 class Database:

@@ -179,8 +179,7 @@ class TeamLocationsSchema(_ORMBase):
     audio_twins: list[AudioTwinEntrySchema]
 
 
-class TeamWrappedResponseSchema(_ORMBase):
-    quiz_id: str
+class _TeamWrappedBodySchema(_ORMBase):
     quiz_title: str
     totals: TeamTotalsSchema
     minutes_ranking: MinutesRankingSchema
@@ -192,11 +191,17 @@ class TeamWrappedResponseSchema(_ORMBase):
     mixtape_entries: list[MixtapeEntrySchema]
     member_compatibilities: list[MemberCompatibilitySchema]
 
+
+class TeamWrappedResponseSchema(_TeamWrappedBodySchema):
+    quiz_id: str
+    share_token: str | None = None
+
     @classmethod
     def from_domain(cls, quiz: Quiz, stats: TeamWrappedStats) -> TeamWrappedResponseSchema:
         return cls.model_validate(
             {
                 "quiz_id": quiz.id,
+                "share_token": quiz.wrapped_share_token,
                 "quiz_title": quiz.title,
                 "totals": stats.totals,
                 "minutes_ranking": stats.minutes_ranking,
@@ -220,6 +225,38 @@ class ResolvedMixtapeItemSchema(_ORMBase):
     nickname: str
     track: TrackRefSchema | None = None
     album_image_url: str | None = None
+
+
+class SharedTeamWrappedResponseSchema(_TeamWrappedBodySchema):
+    resolved_mixtape: list[ResolvedMixtapeItemSchema] = Field(default_factory=list)
+
+    @classmethod
+    def from_domain(
+        cls,
+        quiz: Quiz,
+        stats: TeamWrappedStats,
+        resolved_mixtape: list[ResolvedMixtapeItemSchema] | None = None,
+    ) -> SharedTeamWrappedResponseSchema:
+        return cls.model_validate(
+            {
+                "quiz_title": quiz.title,
+                "totals": stats.totals,
+                "minutes_ranking": stats.minutes_ranking,
+                "explorer_vs_repeater": stats.explorer_vs_repeater,
+                "listening_ages": stats.listening_ages,
+                "sound_statuses": stats.sound_statuses,
+                "awards": stats.awards,
+                "locations": stats.locations,
+                "mixtape_entries": stats.mixtape_entries,
+                "member_compatibilities": stats.member_compatibilities,
+                "resolved_mixtape": resolved_mixtape or [],
+            }
+        )
+
+
+class TeamWrappedShareResponseSchema(BaseModel):
+    enabled: bool
+    share_token: str | None = None
 
 
 class ResolveMixtapeResponseSchema(BaseModel):

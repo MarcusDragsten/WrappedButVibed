@@ -596,3 +596,211 @@ def test_team_mixtape_resolve_and_playlist_export_endpoints(tmp_path: Path) -> N
         err_body = err_res.json()
         assert err_body["needs_reconnect"] is True
         assert "Reconnect Spotify" in err_body["detail"]
+
+
+def test_team_wrapped_share_enable_fetch_revoke_and_isolation(tmp_path: Path) -> None:
+    db_file = tmp_path / "team_wrapped_share.db"
+    cfg = Settings(
+        database_url=f"sqlite+aiosqlite:///{db_file}",
+        app_secret="test-secret-key-for-unit-tests-only",
+        dev_host_passphrase="secret-pass",
+        spotify_client_id="",
+    )
+    app = create_app(settings=cfg)
+
+    with TestClient(app) as host_client, TestClient(app) as public_client:
+        # Unauthenticated share management is rejected
+        assert public_client.post("/api/quizzes/q1/team-wrapped/share").status_code == 401
+        assert public_client.delete("/api/quizzes/q1/team-wrapped/share").status_code == 401
+
+        assert (
+            host_client.post(
+                "/api/auth/dev-login",
+                json={"passphrase": "secret-pass", "display_name": "Host A"},
+            ).status_code
+            == 200
+        )
+        quiz = host_client.post("/api/quizzes", json={"title": "Shareable Wrapped 2026"}).json()
+        quiz_id = quiz["id"]
+        intake_token = quiz["intake_token"]
+
+        sub = host_client.post(
+            f"/api/intake/{intake_token}",
+            json={
+                "nickname": "Astrid",
+                "minutes_listened": 42000,
+                "songs_count": 800,
+                "top_artists": ["M83"],
+                "top_songs": ["Midnight City - M83"],
+                "top_album": "Hurry Up, We're Dreaming - M83",
+            },
+        )
+        assert sub.status_code == 201
+        sub_id = sub.json()["id"]
+
+        # Seed a saved quiz question with a Spotify track so public view reuses cached artwork
+        # without ever touching live Spotify endpoints.
+        q_res = host_client.post(
+            f"/api/quizzes/{quiz_id}/questions",
+            json={
+                "prompt": "Whose #1 song is Midnight City?",
+                "options": ["Astrid", "Henrik"],
+                "correct_option_index": 0,
+                "track": {
+                    "uri": "spotify:track:6GyFP1nfCDB8lbD2bG0Hq9",
+                    "name": "Midnight City",
+                    "artist": "M83",
+                    "album_name": "Hurry Up, We're Dreaming",
+                    "album_image_url": "https://i.scdn.co/image/ab67616d0000b273midnight",
+                    "external_url": "https://open.spotify.com/track/6GyFP1nfCDB8lbD2bG0Hq9",
+                },
+            },
+        )
+        assert q_res.status_code == 201
+
+        # Sharing is opt-in (disabled by default)
+        initial_wrapped = host_client.get(f"/api/quizzes/{quiz_id}/team-wrapped")
+        assert initial_wrapped.status_code == 200
+        assert initial_wrapped.json()["share_token"] is None
+
+        # Neither quiz_id, intake_token, nor random tokens grant access
+        assert public_client.get(f"/api/shared/team-wrapped/{quiz_id}").status_code == 404
+        assert public_client.get(f"/api/shared/team-wrapped/{intake_token}").status_code == 404
+        assert public_client.get("/api/shared/team-wrapped/not-a-real-token").status_code == 404
+
+        # Enable sharing (idempotent)
+        en1 = host_client.post(f"/api/quizzes/{quiz_id}/team-wrapped/share")
+        assert en1.status_code == 200
+        share_token = en1.json()["share_token"]
+        assert en1.json()["enabled"] is True
+        assert share_token and len(share_token) >= 20
+        assert share_token != intake_token
+        assert share_token != quiz_id
+
+        en2 = host_client.post(f"/api/quizzes/{quiz_id}/team-wrapped/share")
+        assert en2.status_code == 200
+        assert en2.json()["share_token"] == share_token
+
+        # Host view reflects active share_token
+        host_wrapped = host_client.get(f"/api/quizzes/{quiz_id}/team-wrapped").json()
+        assert host_wrapped["share_token"] == share_token
+
+        # Anonymous public viewer can read Team Wrapped with zero host/quiz secret leakage
+        shared = public_client.get(f"/api/shared/team-wrapped/{share_token}")
+        assert shared.status_code == 200
+        body = shared.json()
+        assert body["quiz_title"] == "Shareable Wrapped 2026"
+        assert body["totals"]["member_count"] == 1
+        assert body["totals"]["total_minutes"] == 42000
+        for forbidden_key in ("quiz_id", "share_token", "intake_token", "host_id"):
+            assert forbidden_key not in body
+        assert quiz_id not in shared.text
+        assert intake_token not in shared.text
+
+        # Cached mixtape artwork from saved question is surfaced safely
+        assert len(body["resolved_mixtape"]) == 1
+        assert body["resolved_mixtape"][0]["submission_id"] == sub_id
+        assert body["resolved_mixtape"][0]["track"]["uri"] == "spotify:track:6GyFP1nfCDB8lbD2bG0Hq9"
+        assert (
+            body["resolved_mixtape"][0]["album_image_url"]
+            == "https://i.scdn.co/image/ab67616d0000b273midnight"
+        )
+
+        # Public viewer still cannot touch host endpoints
+        assert public_client.get(f"/api/quizzes/{quiz_id}/team-wrapped").status_code == 401
+        assert public_client.get(f"/api/quizzes/{quiz_id}").status_code == 401
+
+        # Another host cannot enable or disable Host A's share link
+        async def _seed_other_host() -> None:
+            async with app.state.db.session_factory() as session:
+                session.add(
+                    HostSessionORM(
+                        id="other-host-share-session",
+                        host_id="spotify:other-host",
+                        display_name="Host B",
+                        auth_mode="spotify",
+                    )
+                )
+                await session.commit()
+
+        asyncio.run(_seed_other_host())
+        with TestClient(app) as other_host:
+            other_host.cookies.set(SESSION_COOKIE, "other-host-share-session")
+            share_path = f"/api/quizzes/{quiz_id}/team-wrapped/share"
+            assert other_host.post(share_path).status_code == 403
+            assert other_host.delete(share_path).status_code == 403
+
+        # Revoking immediately disables the public link without affecting intake submissions
+        dis = host_client.delete(f"/api/quizzes/{quiz_id}/team-wrapped/share")
+        assert dis.status_code == 200
+        assert dis.json() == {"enabled": False, "share_token": None}
+        assert public_client.get(f"/api/shared/team-wrapped/{share_token}").status_code == 404
+        assert (
+            public_client.post(
+                f"/api/intake/{intake_token}",
+                json={"nickname": "Henrik", "minutes_listened": 12000},
+            ).status_code
+            == 201
+        )
+
+        # Re-enabling rotates to a brand-new token; old token remains 404
+        en3 = host_client.post(f"/api/quizzes/{quiz_id}/team-wrapped/share")
+        assert en3.status_code == 200
+        rotated_token = en3.json()["share_token"]
+        assert rotated_token and rotated_token != share_token
+        assert public_client.get(f"/api/shared/team-wrapped/{share_token}").status_code == 404
+        rotated_res = public_client.get(f"/api/shared/team-wrapped/{rotated_token}")
+        assert rotated_res.status_code == 200
+        assert rotated_res.json()["totals"]["member_count"] == 2
+
+
+def test_additive_migration_adds_wrapped_share_token_idempotently(tmp_path: Path) -> None:
+    import sqlite3
+
+    from wrapped_quiz.infrastructure.db import Database
+
+    db_file = tmp_path / "legacy_quizzes.db"
+    # Seed a legacy quizzes table missing wrapped_share_token
+    with sqlite3.connect(db_file) as conn:
+        conn.execute(
+            """
+            CREATE TABLE quizzes (
+                id VARCHAR(36) PRIMARY KEY,
+                host_id VARCHAR(128) NOT NULL,
+                title VARCHAR(200) NOT NULL,
+                intake_token VARCHAR(64) NOT NULL UNIQUE,
+                intake_open BOOLEAN NOT NULL DEFAULT 1,
+                created_at DATETIME NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO quizzes (id, host_id, title, intake_token, intake_open, created_at) "
+            "VALUES ('q1', 'h1', 'Legacy 1', 'tok-1', 1, '2026-01-01 00:00:00')"
+        )
+        conn.execute(
+            "INSERT INTO quizzes (id, host_id, title, intake_token, intake_open, created_at) "
+            "VALUES ('q2', 'h1', 'Legacy 2', 'tok-2', 1, '2026-01-01 00:00:00')"
+        )
+        conn.commit()
+
+    async def _run_migrations() -> None:
+        db = Database(f"sqlite+aiosqlite:///{db_file}")
+        try:
+            await db.create_tables()
+            await db.create_tables()  # second run must be a no-op
+        finally:
+            await db.dispose()
+
+    asyncio.run(_run_migrations())
+
+    with sqlite3.connect(db_file) as conn:
+        cols = [row[1] for row in conn.execute("PRAGMA table_info(quizzes)").fetchall()]
+        assert "wrapped_share_token" in cols
+        indexes = [row[1] for row in conn.execute("PRAGMA index_list(quizzes)").fetchall()]
+        assert "ix_quizzes_wrapped_share_token" in indexes
+        tokens = [
+            row[0] for row in conn.execute("SELECT wrapped_share_token FROM quizzes").fetchall()
+        ]
+        assert tokens == [None, None]
+

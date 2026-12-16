@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Compass,
+  Copy,
   Crown,
   Disc3,
   ExternalLink,
@@ -14,6 +16,8 @@ import {
   Globe2,
   HeartHandshake,
   LayoutGrid,
+  Link2,
+  Link2Off,
   ListMusic,
   Loader2,
   MapPin,
@@ -23,13 +27,16 @@ import {
   Presentation,
   RefreshCw,
   Repeat2,
+  Share2,
   Sparkles,
   Trophy,
   UserCheck,
   Users,
   Volume2,
+  X,
 } from 'lucide-react';
 import { api, HttpError } from '../api/client';
+import { QrCodeBox } from '../components/QrCodeBox';
 import { useSpotifyPlayer } from '../hooks/useSpotifyPlayer';
 import type {
   CreateTeamPlaylistResponse,
@@ -41,9 +48,12 @@ import type {
   MixtapeEntry,
   ResolvedMixtapeItem,
   SharedItem,
+  SharedTeamWrappedData,
   SoundStatusSlice,
+  TeamWrappedBody,
   TeamWrappedData,
 } from '../types/models';
+import { safeSpotifyImageUrl, spotifyOpenLink } from '../utils/spotifyPlayback';
 import {
   formatCompactNumber,
   layoutDonutSegments,
@@ -110,7 +120,7 @@ function EmptyChartState({ title, detail }: { title: string; detail: string }) {
   );
 }
 
-function SlideTotals({ data }: { data: TeamWrappedData }) {
+function SlideTotals({ data }: { data: TeamWrappedBody }) {
   const { totals, awards } = data;
   const superlatives = [
     awards.most_minutes
@@ -556,7 +566,7 @@ function ListeningAgeSpectrum({
   );
 }
 
-function SlideMinutesAndAge({ data }: { data: TeamWrappedData }) {
+function SlideMinutesAndAge({ data }: { data: TeamWrappedBody }) {
   return (
     <section className="space-y-6" aria-label="Minutes Listened and Listening Age">
       <div className="space-y-1">
@@ -594,7 +604,7 @@ function SlideMinutesAndAge({ data }: { data: TeamWrappedData }) {
 function ExplorerScatterChart({
   data,
 }: {
-  data: TeamWrappedData['explorer_vs_repeater'];
+  data: TeamWrappedBody['explorer_vs_repeater'];
 }) {
   const [selectedNick, setSelectedNick] = useState<string | null>(
     data.points[0]?.nickname ?? null
@@ -983,7 +993,7 @@ function SoundStatusDonut({ slices }: { slices: SoundStatusSlice[] }) {
   );
 }
 
-function SlideExplorerAndStatus({ data }: { data: TeamWrappedData }) {
+function SlideExplorerAndStatus({ data }: { data: TeamWrappedBody }) {
   return (
     <section className="space-y-6" aria-label="Explorer vs Repeater and Sound Status">
       <div className="space-y-1">
@@ -1431,7 +1441,7 @@ function TasteCompatibilityExplorer({
   );
 }
 
-function SlideAwards({ data }: { data: TeamWrappedData }) {
+function SlideAwards({ data }: { data: TeamWrappedBody }) {
   const { awards } = data;
 
   return (
@@ -1667,7 +1677,7 @@ function SlideAwards({ data }: { data: TeamWrappedData }) {
 function AudioTwinWorldMap({
   audioTwins,
 }: {
-  audioTwins: TeamWrappedData['locations']['audio_twins'];
+  audioTwins: TeamWrappedBody['locations']['audio_twins'];
 }) {
   const { pins, unmapped } = useMemo(() => groupAudioTwinPins(audioTwins), [audioTwins]);
   const [selectedId, setSelectedId] = useState<string | null>(pins[0]?.id ?? null);
@@ -1939,7 +1949,7 @@ function AudioTwinWorldMap({
   );
 }
 
-function SlideWorldTour({ data }: { data: TeamWrappedData }) {
+function SlideWorldTour({ data }: { data: TeamWrappedBody }) {
   const { listening_places, audio_twins } = data.locations;
   const hasAny = listening_places.length > 0 || audio_twins.length > 0;
 
@@ -2037,17 +2047,18 @@ function SlideWorldTour({ data }: { data: TeamWrappedData }) {
 }
 
 interface MixtapeSectionProps {
-  quizId: string;
+  quizId?: string;
   quizTitle: string;
   entries: MixtapeEntry[];
   resolvedBySubId: Record<string, ResolvedMixtapeItem>;
-  resolvingProgress: { done: number; total: number } | null;
-  rateLimited: boolean;
-  spotifyConnected: boolean;
-  spotifyConfigured: boolean;
-  player: ReturnType<typeof useSpotifyPlayer>;
-  activeTrackUri: string | null;
-  onSelectTrack: (uri: string) => void;
+  resolvingProgress?: { done: number; total: number } | null;
+  rateLimited?: boolean;
+  spotifyConnected?: boolean;
+  spotifyConfigured?: boolean;
+  player?: ReturnType<typeof useSpotifyPlayer>;
+  activeTrackUri?: string | null;
+  onSelectTrack?: (uri: string) => void;
+  readOnly?: boolean;
 }
 
 function SlideOfficeMixtape({
@@ -2055,13 +2066,14 @@ function SlideOfficeMixtape({
   quizTitle,
   entries,
   resolvedBySubId,
-  resolvingProgress,
-  rateLimited,
-  spotifyConnected,
-  spotifyConfigured,
+  resolvingProgress = null,
+  rateLimited = false,
+  spotifyConnected = false,
+  spotifyConfigured = false,
   player,
-  activeTrackUri,
+  activeTrackUri = null,
   onSelectTrack,
+  readOnly = false,
 }: MixtapeSectionProps) {
   const [creatingPlaylist, setCreatingPlaylist] = useState(false);
   const [createdPlaylist, setCreatedPlaylist] = useState<CreateTeamPlaylistResponse | null>(null);
@@ -2082,7 +2094,7 @@ function SlideOfficeMixtape({
   }, [entries, resolvedBySubId]);
 
   const activeEntry = useMemo(() => {
-    if (!activeTrackUri) return null;
+    if (readOnly || !activeTrackUri) return null;
     for (const entry of entries) {
       const resolved = resolvedBySubId[entry.submission_id];
       if (resolved?.track?.uri === activeTrackUri) {
@@ -2090,9 +2102,10 @@ function SlideOfficeMixtape({
       }
     }
     return null;
-  }, [activeTrackUri, entries, resolvedBySubId]);
+  }, [activeTrackUri, entries, readOnly, resolvedBySubId]);
 
   const handleCreatePlaylist = async () => {
+    if (readOnly || !quizId) return;
     setCreatingPlaylist(true);
     setPlaylistError('');
     setNeedsReconnect(false);
@@ -2116,6 +2129,11 @@ function SlideOfficeMixtape({
     }
   };
 
+  const activeCoverUrl = safeSpotifyImageUrl(activeEntry?.resolved.track?.album_image_url);
+  const safePlaylistUrl = createdPlaylist?.external_url
+    ? spotifyOpenLink({ uri: '', external_url: createdPlaylist.external_url })
+    : null;
+
   return (
     <section className="space-y-6" aria-label="Office Mixtape 2026">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -2128,9 +2146,9 @@ function SlideOfficeMixtape({
           </h2>
         </div>
 
-        {entries.length > 0 && (
+        {!readOnly && entries.length > 0 && (
           <div className="flex flex-wrap items-center gap-3">
-            {spotifyConnected ? (
+            {spotifyConnected && player ? (
               <>
                 {player.status === 'idle' && (
                   <button
@@ -2201,144 +2219,147 @@ function SlideOfficeMixtape({
       </div>
 
       {/* Status banners: background resolution, player info, playlist result / reconnect */}
-      <div className="space-y-3">
-        {resolvingProgress && (
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#2A3137] bg-[#14171A] px-3.5 py-1.5 text-xs font-semibold text-[#B3BDB8]">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#1ED760]" aria-hidden="true" />
-            Fetching Spotify covers &amp; tracks ({resolvingProgress.done}/{resolvingProgress.total}
-            )…
-          </div>
-        )}
-
-        {rateLimited && (
-          <div className="flex items-center gap-2 rounded-2xl border border-[#F5B82E]/35 bg-[#F5B82E]/10 px-4 py-3 text-xs text-[#F5B82E]">
-            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>
-              Spotify temporarily rate-limited cover lookups — some cards show vinyl placeholders,
-              and you can still open any song on Spotify.
-            </span>
-          </div>
-        )}
-
-        {(player.status === 'non_premium' ||
-          player.status === 'error' ||
-          Boolean(player.playbackError)) &&
-          (player.playbackError || player.statusMessage) && (
-            <div className="flex items-center gap-2 rounded-2xl border border-[#F5B82E]/35 bg-[#F5B82E]/10 px-4 py-3 text-xs text-[#F5B82E]">
-              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{player.playbackError || player.statusMessage}</span>
+      {!readOnly && (
+        <div className="space-y-3">
+          {resolvingProgress && (
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#2A3137] bg-[#14171A] px-3.5 py-1.5 text-xs font-semibold text-[#B3BDB8]">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#1ED760]" aria-hidden="true" />
+              Fetching Spotify covers &amp; tracks ({resolvingProgress.done}/{resolvingProgress.total}
+              )…
             </div>
           )}
 
-        {activeEntry && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#1ED760]/40 bg-[#14171A] px-4 py-3">
-            <div className="flex min-w-0 items-center gap-3">
-              {activeEntry.resolved.track?.album_image_url ? (
-                <img
-                  src={activeEntry.resolved.track.album_image_url}
-                  alt=""
-                  className="h-11 w-11 rounded-lg object-cover"
-                />
-              ) : (
-                <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-[#0B0D0E] text-[#1ED760]">
-                  <Disc3 className="h-6 w-6" aria-hidden="true" />
-                </div>
-              )}
-              <div className="min-w-0">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-[#1ED760]">
-                  {player.isPaused ? 'Paused' : 'Now Playing'} · {activeEntry.entry.nickname}&apos;s
-                  #1 Song
-                </div>
-                <div className="truncate text-sm font-bold text-[#F5F7F5]">
-                  {activeEntry.resolved.track?.name ?? activeEntry.entry.top_song}
-                  {activeEntry.resolved.track?.artist && (
-                    <span className="font-normal text-[#B3BDB8]">
-                      {' '}
-                      — {activeEntry.resolved.track.artist}
-                    </span>
-                  )}
+          {rateLimited && (
+            <div className="flex items-center gap-2 rounded-2xl border border-[#F5B82E]/35 bg-[#F5B82E]/10 px-4 py-3 text-xs text-[#F5B82E]">
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                Spotify temporarily rate-limited cover lookups — some cards show vinyl placeholders,
+                and you can still open any song on Spotify.
+              </span>
+            </div>
+          )}
+
+          {player &&
+            (player.status === 'non_premium' ||
+              player.status === 'error' ||
+              Boolean(player.playbackError)) &&
+            (player.playbackError || player.statusMessage) && (
+              <div className="flex items-center gap-2 rounded-2xl border border-[#F5B82E]/35 bg-[#F5B82E]/10 px-4 py-3 text-xs text-[#F5B82E]">
+                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{player.playbackError || player.statusMessage}</span>
+              </div>
+            )}
+
+          {activeEntry && player && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#1ED760]/40 bg-[#14171A] px-4 py-3">
+              <div className="flex min-w-0 items-center gap-3">
+                {activeCoverUrl ? (
+                  <img
+                    src={activeCoverUrl}
+                    alt=""
+                    className="h-11 w-11 rounded-lg object-cover"
+                  />
+                ) : (
+                  <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-[#0B0D0E] text-[#1ED760]">
+                    <Disc3 className="h-6 w-6" aria-hidden="true" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#1ED760]">
+                    {player.isPaused ? 'Paused' : 'Now Playing'} · {activeEntry.entry.nickname}&apos;s
+                    #1 Song
+                  </div>
+                  <div className="truncate text-sm font-bold text-[#F5F7F5]">
+                    {activeEntry.resolved.track?.name ?? activeEntry.entry.top_song}
+                    {activeEntry.resolved.track?.artist && (
+                      <span className="font-normal text-[#B3BDB8]">
+                        {' '}
+                        — {activeEntry.resolved.track.artist}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => void player.togglePlay()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1ED760] px-3.5 py-2 text-xs font-bold text-[#071A0D] hover:bg-[#19C255]"
+              >
+                {player.isPaused ? (
+                  <>
+                    <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    Resume
+                  </>
+                ) : (
+                  <>
+                    <Pause className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    Pause
+                  </>
+                )}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => void player.togglePlay()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1ED760] px-3.5 py-2 text-xs font-bold text-[#071A0D] hover:bg-[#19C255]"
+          )}
+
+          {createdPlaylist && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#1ED760]/40 bg-[#1ED760]/12 px-5 py-4">
+              <div className="flex items-center gap-3">
+                <CheckCircle2 className="h-5 w-5 shrink-0 text-[#1ED760]" aria-hidden="true" />
+                <div>
+                  <div className="text-sm font-bold text-[#F5F7F5]">
+                    Created private playlist &ldquo;{createdPlaylist.name}&rdquo;
+                  </div>
+                  <div className="text-xs text-[#B3BDB8]">
+                    {createdPlaylist.track_count}{' '}
+                    {createdPlaylist.track_count === 1 ? 'track' : 'tracks'} added to your Spotify
+                    account.
+                  </div>
+                </div>
+              </div>
+              {safePlaylistUrl && (
+                <a
+                  href={safePlaylistUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1ED760] px-4 py-2 text-xs font-bold text-[#071A0D] hover:bg-[#19C255]"
+                >
+                  Open Playlist in Spotify
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              )}
+            </div>
+          )}
+
+          {playlistError && (
+            <div
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-5 py-4 ${
+                needsReconnect
+                  ? 'border-[#F5B82E]/40 bg-[#F5B82E]/10 text-[#F5B82E]'
+                  : 'border-[#E84545]/40 bg-[#E84545]/10 text-[#E84545]'
+              }`}
             >
-              {player.isPaused ? (
-                <>
-                  <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                  Resume
-                </>
-              ) : (
-                <>
-                  <Pause className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                  Pause
-                </>
-              )}
-            </button>
-          </div>
-        )}
-
-        {createdPlaylist && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#1ED760]/40 bg-[#1ED760]/12 px-5 py-4">
-            <div className="flex items-center gap-3">
-              <CheckCircle2 className="h-5 w-5 shrink-0 text-[#1ED760]" aria-hidden="true" />
-              <div>
-                <div className="text-sm font-bold text-[#F5F7F5]">
-                  Created private playlist &ldquo;{createdPlaylist.name}&rdquo;
-                </div>
-                <div className="text-xs text-[#B3BDB8]">
-                  {createdPlaylist.track_count}{' '}
-                  {createdPlaylist.track_count === 1 ? 'track' : 'tracks'} added to your Spotify
-                  account.
-                </div>
+              <div className="flex items-center gap-2.5 text-sm font-medium">
+                <AlertCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <span>{playlistError}</span>
               </div>
+              {needsReconnect && (
+                <a
+                  href="/api/auth/spotify/login"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#F5B82E] px-4 py-2 text-xs font-bold text-[#071A0D] hover:opacity-90"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Reconnect Spotify
+                </a>
+              )}
             </div>
-            {createdPlaylist.external_url && (
-              <a
-                href={createdPlaylist.external_url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1ED760] px-4 py-2 text-xs font-bold text-[#071A0D] hover:bg-[#19C255]"
-              >
-                Open Playlist in Spotify
-                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-              </a>
-            )}
-          </div>
-        )}
-
-        {playlistError && (
-          <div
-            className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-5 py-4 ${
-              needsReconnect
-                ? 'border-[#F5B82E]/40 bg-[#F5B82E]/10 text-[#F5B82E]'
-                : 'border-[#E84545]/40 bg-[#E84545]/10 text-[#E84545]'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 text-sm font-medium">
-              <AlertCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
-              <span>{playlistError}</span>
-            </div>
-            {needsReconnect && (
-              <a
-                href="/api/auth/spotify/login"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#F5B82E] px-4 py-2 text-xs font-bold text-[#071A0D] hover:opacity-90"
-              >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                Reconnect Spotify
-              </a>
-            )}
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {entries.length === 0 ? (
         <div className="rounded-3xl border border-[#2A3137] bg-[#14171A] p-8">
           <EmptyChartState
             title="No #1 Songs or #1 Albums yet"
-            detail="Once teammates submit their Top Song or Top Album, the playable Office Mixtape wall will appear here."
+            detail="Once teammates submit their Top Song or Top Album, the Office Mixtape wall will appear here."
           />
         </div>
       ) : (
@@ -2346,23 +2367,28 @@ function SlideOfficeMixtape({
           {entries.map((entry) => {
             const resolved = resolvedBySubId[entry.submission_id];
             const track = resolved?.track ?? null;
-            const coverUrl = track?.album_image_url ?? resolved?.album_image_url ?? null;
-            const albumThumbUrl =
-              resolved?.album_image_url && resolved.album_image_url !== coverUrl
-                ? resolved.album_image_url
-                : null;
-            const isActiveTrack = Boolean(track?.uri && activeTrackUri === track.uri);
-            const isPlaying = isActiveTrack && !player.isPaused;
+            const coverUrl =
+              safeSpotifyImageUrl(track?.album_image_url) ??
+              safeSpotifyImageUrl(resolved?.album_image_url);
+            const safeAlbumThumb = safeSpotifyImageUrl(resolved?.album_image_url);
+            const albumThumbUrl = safeAlbumThumb && safeAlbumThumb !== coverUrl ? safeAlbumThumb : null;
+            const isActiveTrack = Boolean(!readOnly && track?.uri && activeTrackUri === track.uri);
+            const isPlaying = Boolean(isActiveTrack && player && !player.isPaused);
             const canPlayInBrowser =
-              spotifyConnected && Boolean(track?.uri) && player.status !== 'non_premium';
+              !readOnly &&
+              Boolean(onSelectTrack) &&
+              Boolean(player) &&
+              spotifyConnected &&
+              Boolean(track?.uri) &&
+              player?.status !== 'non_premium';
             const fallbackSearchQuery = [entry.top_song, entry.top_artist]
               .filter(Boolean)
               .join(' ');
-            const externalUrl =
-              track?.external_url ??
-              (fallbackSearchQuery
+            const externalUrl = track
+              ? spotifyOpenLink(track)
+              : fallbackSearchQuery
                 ? `https://open.spotify.com/search/${encodeURIComponent(fallbackSearchQuery)}`
-                : null);
+                : null;
 
             return (
               <article
@@ -2410,7 +2436,7 @@ function SlideOfficeMixtape({
                   </div>
 
                   {/* Click-to-play overlay button */}
-                  {canPlayInBrowser && track && (
+                  {canPlayInBrowser && track && onSelectTrack && (
                     <button
                       type="button"
                       onClick={() => onSelectTrack(track.uri)}
@@ -2473,7 +2499,7 @@ function SlideOfficeMixtape({
                   )}
 
                   <div className="flex items-center justify-between gap-2 pt-1">
-                    {canPlayInBrowser && track ? (
+                    {canPlayInBrowser && track && onSelectTrack ? (
                       <button
                         type="button"
                         onClick={() => onSelectTrack(track.uri)}
@@ -2497,13 +2523,17 @@ function SlideOfficeMixtape({
                       </button>
                     ) : (
                       <span className="text-[11px] text-[#8B9690]">
-                        {spotifyConnected
-                          ? resolvingProgress
-                            ? 'Resolving…'
-                            : track
-                              ? 'Open in Spotify'
-                              : 'Track unverified'
-                          : 'Vinyl preview'}
+                        {readOnly
+                          ? externalUrl
+                            ? 'Listen on Spotify'
+                            : 'Vinyl preview'
+                          : spotifyConnected
+                            ? resolvingProgress
+                              ? 'Resolving…'
+                              : track
+                                ? 'Open in Spotify'
+                                : 'Track unverified'
+                            : 'Vinyl preview'}
                       </span>
                     )}
 
@@ -2530,12 +2560,442 @@ function SlideOfficeMixtape({
   );
 }
 
+interface ShareTeamWrappedDialogProps {
+  open: boolean;
+  quizTitle: string;
+  shareToken: string | null;
+  busy: boolean;
+  error: string;
+  onClose: () => void;
+  onEnable: () => void;
+  onDisable: () => void;
+}
+
+function ShareTeamWrappedDialog({
+  open,
+  quizTitle,
+  shareToken,
+  busy,
+  error,
+  onClose,
+  onEnable,
+  onDisable,
+}: ShareTeamWrappedDialogProps) {
+  const [copied, setCopied] = useState(false);
+  const [showQr, setShowQr] = useState(false);
+
+  const shareUrl = shareToken ? `${window.location.origin}/wrapped/${shareToken}` : '';
+
+  useEffect(() => {
+    if (!open) {
+      setCopied(false);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  useEffect(() => {
+    if (!shareToken) {
+      setCopied(false);
+      setShowQr(false);
+    }
+  }, [shareToken]);
+
+  if (!open) return null;
+
+  const copyShareUrl = async () => {
+    if (!shareUrl) return;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Fallback: let the user copy from the read-only input manually
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+      role="presentation"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="share-wrapped-dialog-title"
+        aria-describedby="share-wrapped-dialog-desc"
+        className="w-full max-w-lg rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 shadow-2xl space-y-5"
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#1ED760]">
+              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Share Team Wrapped
+            </div>
+            <h2 id="share-wrapped-dialog-title" className="text-xl font-extrabold text-[#F5F7F5]">
+              {quizTitle}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close share dialog"
+            className="rounded-lg p-1.5 text-[#8B9690] hover:bg-[#1D2226] hover:text-[#F5F7F5]"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <p id="share-wrapped-dialog-desc" className="text-sm leading-relaxed text-[#B3BDB8]">
+          Anyone with this link can view and scroll through the read-only Team Wrapped page. Your
+          Quiz Studio, submissions form, and Spotify controls stay private.
+        </p>
+
+        {error && (
+          <div className="flex items-center gap-2 rounded-xl border border-[#E84545]/40 bg-[#E84545]/10 px-3.5 py-2.5 text-xs font-medium text-[#E84545]">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {shareToken ? (
+          <div className="space-y-4">
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={shareUrl}
+                aria-label="Shareable Team Wrapped link"
+                onFocus={(e) => e.currentTarget.select()}
+                className="min-w-0 flex-1 rounded-xl border border-[#2A3137] bg-[#0B0D0E] px-3.5 py-2.5 text-xs font-mono text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => void copyShareUrl()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#1ED760] px-4 py-2.5 text-xs font-bold text-[#071A0D] hover:bg-[#19C255]"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-4 w-4" aria-hidden="true" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-4 w-4" aria-hidden="true" />
+                    Copy link
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={`/wrapped/${shareToken}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#2A3137] bg-[#0B0D0E] px-3 py-1.5 text-xs font-semibold text-[#F5F7F5] hover:bg-[#1D2226]"
+                >
+                  Open shared view
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setShowQr((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#2A3137] bg-[#0B0D0E] px-3 py-1.5 text-xs font-semibold text-[#B3BDB8] hover:bg-[#1D2226] hover:text-[#F5F7F5]"
+                >
+                  {showQr ? 'Hide QR code' : 'Show QR code'}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={onDisable}
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E84545]/40 bg-[#E84545]/10 px-3 py-1.5 text-xs font-bold text-[#E84545] hover:bg-[#E84545]/20 disabled:opacity-60"
+              >
+                {busy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Link2Off className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                Disable link
+              </button>
+            </div>
+
+            {showQr && (
+              <div className="flex flex-col items-center gap-2 rounded-2xl border border-[#2A3137] bg-[#0B0D0E]/80 py-5">
+                <QrCodeBox url={shareUrl} size={168} label="Team Wrapped share QR code" />
+                <span className="text-xs text-[#8B9690]">Scan to open Team Wrapped on mobile</span>
+              </div>
+            )}
+
+            <p className="text-xs text-[#8B9690]">
+              Disabling revokes this link immediately. Enabling again creates a brand-new link.
+            </p>
+          </div>
+        ) : (
+          <div className="flex flex-col items-start gap-4 rounded-2xl border border-[#2A3137] bg-[#0B0D0E]/70 p-4">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#B3BDB8]">
+              <span className="h-2 w-2 rounded-full bg-[#8B9690]" aria-hidden="true" />
+              Currently private — only you can view this page.
+            </div>
+            <button
+              type="button"
+              onClick={onEnable}
+              disabled={busy}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#1ED760] px-4 py-2.5 text-xs font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-60"
+            >
+              {busy ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  Creating link…
+                </>
+              ) : (
+                <>
+                  <Link2 className="h-4 w-4" aria-hidden="true" />
+                  Enable share link
+                </>
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface TeamWrappedShellProps {
+  data: TeamWrappedBody;
+  defaultMode: ViewMode;
+  mixtapeProps: MixtapeSectionProps;
+  headerLeft?: ReactNode;
+  headerRight?: ReactNode;
+  emptyDescription: string;
+  emptyAction?: ReactNode;
+}
+
+function TeamWrappedShell({
+  data,
+  defaultMode,
+  mixtapeProps,
+  headerLeft,
+  headerRight,
+  emptyDescription,
+  emptyAction,
+}: TeamWrappedShellProps) {
+  const [mode, setMode] = useState<ViewMode>(defaultMode);
+  const [slideIndex, setSlideIndex] = useState(0);
+
+  const goPrev = useCallback(() => {
+    setSlideIndex((idx) => Math.max(0, idx - 1));
+  }, []);
+
+  const goNext = useCallback(() => {
+    setSlideIndex((idx) => Math.min(SLIDES.length - 1, idx + 1));
+  }, []);
+
+  useEffect(() => {
+    if (mode !== 'deck' || data.totals.member_count === 0) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"]')) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        goNext();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goPrev();
+      } else if (e.key === ' ' && tag !== 'BUTTON' && tag !== 'A') {
+        e.preventDefault();
+        goNext();
+      } else if (e.key >= '1' && e.key <= String(SLIDES.length)) {
+        const next = Number(e.key) - 1;
+        if (next >= 0 && next < SLIDES.length) {
+          setSlideIndex(next);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mode, data.totals.member_count, goNext, goPrev]);
+
+  const hasSubmissions = data.totals.member_count > 0;
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#0B0D0E] text-[#F5F7F5]">
+      <header className="sticky top-0 z-20 border-b border-[#2A3137] bg-[#14171A]/95 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-3.5">
+          <div className="flex flex-wrap items-center gap-3">
+            {headerLeft}
+            <div className="flex items-center gap-2">
+              <Disc3 className="h-5 w-5 text-[#1ED760]" aria-hidden="true" />
+              <h1 className="text-lg font-bold sm:text-xl">{data.quiz_title}</h1>
+            </div>
+            <span className="rounded-full border border-[#1ED760]/35 bg-[#1ED760]/12 px-2.5 py-0.5 text-xs font-bold text-[#1ED760]">
+              Team Wrapped 2026
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {hasSubmissions && (
+              <div
+                className="inline-flex rounded-xl border border-[#2A3137] bg-[#0B0D0E] p-1"
+                role="group"
+                aria-label="Display mode"
+              >
+                <button
+                  type="button"
+                  aria-pressed={mode === 'deck'}
+                  onClick={() => setMode('deck')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold ${
+                    mode === 'deck'
+                      ? 'bg-[#1ED760] text-[#071A0D]'
+                      : 'text-[#B3BDB8] hover:text-[#F5F7F5]'
+                  }`}
+                >
+                  <Presentation className="h-3.5 w-3.5" aria-hidden="true" />
+                  Slide Deck
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={mode === 'overview'}
+                  onClick={() => setMode('overview')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold ${
+                    mode === 'overview'
+                      ? 'bg-[#1ED760] text-[#071A0D]'
+                      : 'text-[#B3BDB8] hover:text-[#F5F7F5]'
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                  Full Overview
+                </button>
+              </div>
+            )}
+            {headerRight}
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 py-8">
+        {!hasSubmissions ? (
+          <div className="my-auto mx-auto max-w-lg rounded-3xl border border-[#2A3137] bg-[#14171A] p-10 text-center space-y-4">
+            <Users className="mx-auto h-12 w-12 text-[#8B9690]" aria-hidden="true" />
+            <h2 className="text-2xl font-extrabold">No submissions yet</h2>
+            <p className="text-sm text-[#B3BDB8]">{emptyDescription}</p>
+            {emptyAction}
+          </div>
+        ) : mode === 'deck' ? (
+          <div className="flex flex-1 flex-col justify-between gap-8">
+            <div className="my-auto">
+              {slideIndex === 0 && <SlideTotals data={data} />}
+              {slideIndex === 1 && <SlideMinutesAndAge data={data} />}
+              {slideIndex === 2 && <SlideExplorerAndStatus data={data} />}
+              {slideIndex === 3 && <SlideAwards data={data} />}
+              {slideIndex === 4 && <SlideWorldTour data={data} />}
+              {slideIndex === 5 && <SlideOfficeMixtape {...mixtapeProps} />}
+            </div>
+
+            <footer className="sticky bottom-4 z-10 mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#2A3137] bg-[#14171A]/95 px-4 py-3 backdrop-blur">
+              <button
+                type="button"
+                onClick={goPrev}
+                disabled={slideIndex === 0}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#2A3137] bg-[#0B0D0E] px-3.5 py-2 text-xs font-bold text-[#F5F7F5] hover:bg-[#1D2226] disabled:opacity-35"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                Prev
+              </button>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {SLIDES.map((slide, idx) => {
+                  const active = idx === slideIndex;
+                  return (
+                    <button
+                      key={slide.id}
+                      type="button"
+                      onClick={() => setSlideIndex(idx)}
+                      aria-label={`Slide ${idx + 1}: ${slide.label}`}
+                      aria-current={active ? 'step' : undefined}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ${
+                        active
+                          ? 'bg-[#1ED760] text-[#071A0D]'
+                          : 'bg-[#1D2226] text-[#B3BDB8] hover:text-[#F5F7F5]'
+                      }`}
+                    >
+                      <span className="tabular-nums-mono">{idx + 1}</span>
+                      <span className="hidden sm:inline">{slide.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <span className="hidden text-[11px] text-[#8B9690] md:inline">
+                  Space / ← →
+                </span>
+                {slideIndex < SLIDES.length - 1 ? (
+                  <button
+                    type="button"
+                    onClick={goNext}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#1ED760] px-3.5 py-2 text-xs font-bold text-[#071A0D] hover:bg-[#19C255]"
+                  >
+                    Next
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setMode('overview')}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5B82E] px-3.5 py-2 text-xs font-bold text-[#071A0D] hover:opacity-90"
+                  >
+                    <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
+                    All Cards
+                  </button>
+                )}
+              </div>
+            </footer>
+          </div>
+        ) : (
+          <div className="space-y-14 pb-12">
+            <SlideTotals data={data} />
+            <SlideMinutesAndAge data={data} />
+            <SlideExplorerAndStatus data={data} />
+            <SlideAwards data={data} />
+            <SlideWorldTour data={data} />
+            <SlideOfficeMixtape {...mixtapeProps} />
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+
 export function TeamWrappedPage() {
   const { quizId = '' } = useParams();
   const [data, setData] = useState<TeamWrappedData | null>(null);
   const [error, setError] = useState('');
-  const [mode, setMode] = useState<ViewMode>('deck');
-  const [slideIndex, setSlideIndex] = useState(0);
+
+  // Host Share modal state
+  const [shareToken, setShareToken] = useState<string | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareError, setShareError] = useState('');
 
   // Spotify connection & Office Mixtape background resolution state
   const [spotifyConnected, setSpotifyConnected] = useState(false);
@@ -2556,7 +3016,10 @@ export function TeamWrappedPage() {
     api
       .getTeamWrapped(quizId)
       .then((res) => {
-        if (active) setData(res);
+        if (active) {
+          setData(res);
+          setShareToken(res.share_token ?? null);
+        }
       })
       .catch((err: Error) => {
         if (active) setError(err.message);
@@ -2665,42 +3128,31 @@ export function TeamWrappedPage() {
     [activeTrackUri, player]
   );
 
-  const goPrev = useCallback(() => {
-    setSlideIndex((idx) => Math.max(0, idx - 1));
-  }, []);
+  const handleEnableShare = useCallback(async () => {
+    setShareBusy(true);
+    setShareError('');
+    try {
+      const res = await api.enableTeamWrappedShare(quizId);
+      setShareToken(res.share_token);
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : 'Could not enable sharing.');
+    } finally {
+      setShareBusy(false);
+    }
+  }, [quizId]);
 
-  const goNext = useCallback(() => {
-    setSlideIndex((idx) => Math.min(SLIDES.length - 1, idx + 1));
-  }, []);
-
-  useEffect(() => {
-    if (mode !== 'deck' || !data || data.totals.member_count === 0) return;
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-
-      if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        goNext();
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        goPrev();
-      } else if (e.key === ' ' && tag !== 'BUTTON' && tag !== 'A') {
-        e.preventDefault();
-        goNext();
-      } else if (e.key >= '1' && e.key <= String(SLIDES.length)) {
-        const next = Number(e.key) - 1;
-        if (next >= 0 && next < SLIDES.length) {
-          setSlideIndex(next);
-        }
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mode, data, goNext, goPrev]);
+  const handleDisableShare = useCallback(async () => {
+    setShareBusy(true);
+    setShareError('');
+    try {
+      await api.disableTeamWrappedShare(quizId);
+      setShareToken(null);
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : 'Could not disable sharing.');
+    } finally {
+      setShareBusy(false);
+    }
+  }, [quizId]);
 
   if (error) {
     return (
@@ -2725,178 +3177,154 @@ export function TeamWrappedPage() {
     );
   }
 
-  const hasSubmissions = data.totals.member_count > 0;
-  const mixtapeProps: MixtapeSectionProps = {
-    quizId,
-    quizTitle: data.quiz_title,
-    entries: data.mixtape_entries,
-    resolvedBySubId: resolvedMixtape,
-    resolvingProgress,
-    rateLimited: mixtapeRateLimited,
-    spotifyConnected,
-    spotifyConfigured,
-    player,
-    activeTrackUri,
-    onSelectTrack: handleSelectMixtapeTrack,
-  };
+  return (
+    <>
+      <TeamWrappedShell
+        data={data}
+        defaultMode="deck"
+        mixtapeProps={{
+          quizId,
+          quizTitle: data.quiz_title,
+          entries: data.mixtape_entries,
+          resolvedBySubId: resolvedMixtape,
+          resolvingProgress,
+          rateLimited: mixtapeRateLimited,
+          spotifyConnected,
+          spotifyConfigured,
+          player,
+          activeTrackUri,
+          onSelectTrack: handleSelectMixtapeTrack,
+        }}
+        headerLeft={
+          <Link
+            to={`/host/quizzes/${quizId}`}
+            className="inline-flex items-center gap-1.5 text-sm text-[#B3BDB8] hover:text-[#F5F7F5]"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            Studio
+          </Link>
+        }
+        headerRight={
+          <button
+            type="button"
+            onClick={() => {
+              setShareError('');
+              setShareOpen(true);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
+              shareToken
+                ? 'border-[#1ED760]/45 bg-[#1ED760]/12 text-[#1ED760] hover:bg-[#1ED760]/20'
+                : 'border-[#2A3137] bg-[#0B0D0E] text-[#F5F7F5] hover:border-[#3D474F] hover:bg-[#1D2226]'
+            }`}
+          >
+            <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+            {shareToken ? 'Shared' : 'Share'}
+          </button>
+        }
+        emptyDescription="Share your quiz intake link or import a CSV/XLSX in Quiz Studio to unlock your Team Wrapped 2026 showcase."
+        emptyAction={
+          <Link
+            to={`/host/quizzes/${quizId}`}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#1ED760] px-5 py-2.5 text-sm font-bold text-[#071A0D] hover:bg-[#19C255]"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            Go to Quiz Studio
+          </Link>
+        }
+      />
+
+      <ShareTeamWrappedDialog
+        open={shareOpen}
+        quizTitle={data.quiz_title}
+        shareToken={shareToken}
+        busy={shareBusy}
+        error={shareError}
+        onClose={() => setShareOpen(false)}
+        onEnable={() => void handleEnableShare()}
+        onDisable={() => void handleDisableShare()}
+      />
+    </>
+  );
+}
+
+export function SharedTeamWrappedPage() {
+  const { token = '' } = useParams();
+  const [data, setData] = useState<SharedTeamWrappedData | null>(null);
+  const [error, setError] = useState('');
+  const [wakingUp, setWakingUp] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setData(null);
+    setError('');
+    setWakingUp(false);
+
+    api
+      .getSharedTeamWrapped(token, {
+        signal: controller.signal,
+        onWakeupRetry: () => setWakingUp(true),
+      })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setData(res);
+          setWakingUp(false);
+        }
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        setWakingUp(false);
+        if (err instanceof HttpError && err.status === 404) {
+          setError('This Team Wrapped share link is unavailable or has been disabled.');
+        } else {
+          setError(err instanceof Error ? err.message : 'Could not load Team Wrapped.');
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [token]);
+
+  const resolvedBySubId = useMemo(() => {
+    const map: Record<string, ResolvedMixtapeItem> = {};
+    for (const item of data?.resolved_mixtape ?? []) {
+      map[item.submission_id] = item;
+    }
+    return map;
+  }, [data]);
+
+  if (error) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#0B0D0E] px-6 text-center text-[#F5F7F5]">
+        <Disc3 className="h-10 w-10 text-[#8B9690]" aria-hidden="true" />
+        <h1 className="text-xl font-extrabold">Team Wrapped unavailable</h1>
+        <p className="max-w-md text-sm text-[#B3BDB8]">{error}</p>
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-2 bg-[#0B0D0E] px-6 text-center text-[#B3BDB8]">
+        <Loader2 className="h-6 w-6 animate-spin text-[#1ED760]" aria-hidden="true" />
+        <p className="text-sm font-semibold">
+          {wakingUp ? 'Waking up the server…' : 'Loading Team Wrapped 2026…'}
+        </p>
+      </div>
+    );
+  }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0B0D0E] text-[#F5F7F5]">
-      <header className="sticky top-0 z-20 border-b border-[#2A3137] bg-[#14171A]/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-3.5">
-          <div className="flex flex-wrap items-center gap-3">
-            <Link
-              to={`/host/quizzes/${quizId}`}
-              className="inline-flex items-center gap-1.5 text-sm text-[#B3BDB8] hover:text-[#F5F7F5]"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              Studio
-            </Link>
-            <div className="flex items-center gap-2">
-              <Disc3 className="h-5 w-5 text-[#1ED760]" aria-hidden="true" />
-              <h1 className="text-lg font-bold sm:text-xl">{data.quiz_title}</h1>
-            </div>
-            <span className="rounded-full border border-[#1ED760]/35 bg-[#1ED760]/12 px-2.5 py-0.5 text-xs font-bold text-[#1ED760]">
-              Team Wrapped 2026
-            </span>
-          </div>
-
-          {hasSubmissions && (
-            <div
-              className="inline-flex rounded-xl border border-[#2A3137] bg-[#0B0D0E] p-1"
-              role="group"
-              aria-label="Display mode"
-            >
-              <button
-                type="button"
-                aria-pressed={mode === 'deck'}
-                onClick={() => setMode('deck')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold ${
-                  mode === 'deck'
-                    ? 'bg-[#1ED760] text-[#071A0D]'
-                    : 'text-[#B3BDB8] hover:text-[#F5F7F5]'
-                }`}
-              >
-                <Presentation className="h-3.5 w-3.5" aria-hidden="true" />
-                Slide Deck
-              </button>
-              <button
-                type="button"
-                aria-pressed={mode === 'overview'}
-                onClick={() => setMode('overview')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold ${
-                  mode === 'overview'
-                    ? 'bg-[#1ED760] text-[#071A0D]'
-                    : 'text-[#B3BDB8] hover:text-[#F5F7F5]'
-                }`}
-              >
-                <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
-                Full Overview
-              </button>
-            </div>
-          )}
-        </div>
-      </header>
-
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 py-8">
-        {!hasSubmissions ? (
-          <div className="my-auto mx-auto max-w-lg rounded-3xl border border-[#2A3137] bg-[#14171A] p-10 text-center space-y-4">
-            <Users className="mx-auto h-12 w-12 text-[#8B9690]" aria-hidden="true" />
-            <h2 className="text-2xl font-extrabold">No submissions yet</h2>
-            <p className="text-sm text-[#B3BDB8]">
-              Share your quiz intake link or import a CSV/XLSX in Quiz Studio to unlock your Team
-              Wrapped 2026 showcase.
-            </p>
-            <Link
-              to={`/host/quizzes/${quizId}`}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#1ED760] px-5 py-2.5 text-sm font-bold text-[#071A0D] hover:bg-[#19C255]"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              Go to Quiz Studio
-            </Link>
-          </div>
-        ) : mode === 'deck' ? (
-          <div className="flex flex-1 flex-col justify-between gap-8">
-            <div className="my-auto">
-              {slideIndex === 0 && <SlideTotals data={data} />}
-              {slideIndex === 1 && <SlideMinutesAndAge data={data} />}
-              {slideIndex === 2 && <SlideExplorerAndStatus data={data} />}
-              {slideIndex === 3 && <SlideAwards data={data} />}
-              {slideIndex === 4 && <SlideWorldTour data={data} />}
-              {slideIndex === 5 && <SlideOfficeMixtape {...mixtapeProps} />}
-            </div>
-
-            <footer className="sticky bottom-4 z-10 mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#2A3137] bg-[#14171A]/95 px-4 py-3 backdrop-blur">
-              <button
-                type="button"
-                onClick={goPrev}
-                disabled={slideIndex === 0}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#2A3137] bg-[#0B0D0E] px-3.5 py-2 text-xs font-bold text-[#F5F7F5] hover:bg-[#1D2226] disabled:opacity-35"
-              >
-                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-                Prev
-              </button>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {SLIDES.map((slide, idx) => {
-                  const active = idx === slideIndex;
-                  return (
-                    <button
-                      key={slide.id}
-                      type="button"
-                      onClick={() => setSlideIndex(idx)}
-                      aria-label={`Slide ${idx + 1}: ${slide.label}`}
-                      aria-current={active ? 'step' : undefined}
-                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ${
-                        active
-                          ? 'bg-[#1ED760] text-[#071A0D]'
-                          : 'bg-[#1D2226] text-[#B3BDB8] hover:text-[#F5F7F5]'
-                      }`}
-                    >
-                      <span className="tabular-nums-mono">{idx + 1}</span>
-                      <span className="hidden sm:inline">{slide.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center gap-2.5">
-                <span className="hidden text-[11px] text-[#8B9690] md:inline">
-                  Space / ← →
-                </span>
-                {slideIndex < SLIDES.length - 1 ? (
-                  <button
-                    type="button"
-                    onClick={goNext}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#1ED760] px-3.5 py-2 text-xs font-bold text-[#071A0D] hover:bg-[#19C255]"
-                  >
-                    Next
-                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setMode('overview')}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5B82E] px-3.5 py-2 text-xs font-bold text-[#071A0D] hover:opacity-90"
-                  >
-                    <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
-                    All Cards
-                  </button>
-                )}
-              </div>
-            </footer>
-          </div>
-        ) : (
-          <div className="space-y-14 pb-12">
-            <SlideTotals data={data} />
-            <SlideMinutesAndAge data={data} />
-            <SlideExplorerAndStatus data={data} />
-            <SlideAwards data={data} />
-            <SlideWorldTour data={data} />
-            <SlideOfficeMixtape {...mixtapeProps} />
-          </div>
-        )}
-      </main>
-    </div>
+    <TeamWrappedShell
+      data={data}
+      defaultMode="overview"
+      mixtapeProps={{
+        quizTitle: data.quiz_title,
+        entries: data.mixtape_entries,
+        resolvedBySubId,
+        readOnly: true,
+      }}
+      emptyDescription="No Wrapped stats have been submitted for this team yet."
+    />
   );
 }

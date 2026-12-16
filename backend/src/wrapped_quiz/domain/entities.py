@@ -230,6 +230,7 @@ class Quiz:
     host_id: str
     title: str
     intake_token: str
+    wrapped_share_token: str | None = None
     submissions_open: bool = True
     scoring: ScoringConfig = field(default_factory=ScoringConfig)
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))

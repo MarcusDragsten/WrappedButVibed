@@ -5,7 +5,7 @@ import { HostGamePage } from './pages/HostGamePage';
 import { IntakePage } from './pages/IntakePage';
 import { PlayerPage } from './pages/PlayerPage';
 import { QuizStudioPage } from './pages/QuizStudioPage';
-import { TeamWrappedPage } from './pages/TeamWrappedPage';
+import { SharedTeamWrappedPage, TeamWrappedPage } from './pages/TeamWrappedPage';
 
 export function App() {
   return (
@@ -13,6 +13,7 @@ export function App() {
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/submit/:token" element={<IntakePage />} />
+        <Route path="/wrapped/:token" element={<SharedTeamWrappedPage />} />
         <Route path="/host" element={<HostDashboardPage />} />
         <Route path="/host/quizzes/:quizId" element={<QuizStudioPage />} />
         <Route path="/host/quizzes/:quizId/wrapped" element={<TeamWrappedPage />} />

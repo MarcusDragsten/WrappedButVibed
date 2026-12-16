@@ -424,8 +424,12 @@ export interface CreateTeamPlaylistResponse {
   track_count: number;
 }
 
-export interface TeamWrappedData {
-  quiz_id: string;
+export interface TeamWrappedShareStatus {
+  enabled: boolean;
+  share_token: string | null;
+}
+
+export interface TeamWrappedBody {
   quiz_title: string;
   totals: TeamTotals;
   minutes_ranking: {
@@ -483,4 +487,13 @@ export interface TeamWrappedData {
   };
   mixtape_entries: MixtapeEntry[];
   member_compatibilities: MemberCompatibility[];
+}
+
+export interface TeamWrappedData extends TeamWrappedBody {
+  quiz_id: string;
+  share_token?: string | null;
+}
+
+export interface SharedTeamWrappedData extends TeamWrappedBody {
+  resolved_mixtape?: ResolvedMixtapeItem[];
 }

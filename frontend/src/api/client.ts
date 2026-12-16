@@ -7,11 +7,13 @@ import type {
   Quiz,
   ResolveMixtapeResponse,
   ScoringConfig,
+  SharedTeamWrappedData,
   SpotifyPlaylist,
   Submission,
   SubmissionAuditReport,
   SubmissionUpdate,
   TeamWrappedData,
+  TeamWrappedShareStatus,
   TrackRef,
   UnifySubmissionsPayload,
   UnifySubmissionsResponse,
@@ -157,6 +159,20 @@ export const api = {
     request<Submission[]>(`/api/quizzes/${quizId}/submissions`),
   getTeamWrapped: (quizId: string) =>
     request<TeamWrappedData>(`/api/quizzes/${quizId}/team-wrapped`),
+  enableTeamWrappedShare: (quizId: string) =>
+    request<TeamWrappedShareStatus>(`/api/quizzes/${quizId}/team-wrapped/share`, {
+      method: 'POST',
+    }),
+  disableTeamWrappedShare: (quizId: string) =>
+    request<TeamWrappedShareStatus>(`/api/quizzes/${quizId}/team-wrapped/share`, {
+      method: 'DELETE',
+    }),
+  getSharedTeamWrapped: (token: string, opts?: WakeupRequestOptions) =>
+    requestWithWakeupRetry<SharedTeamWrappedData>(
+      `/api/shared/team-wrapped/${encodeURIComponent(token)}`,
+      undefined,
+      opts
+    ),
   resolveTeamMixtape: (quizId: string, submissionIds?: string[]) =>
     request<ResolveMixtapeResponse>(`/api/quizzes/${quizId}/team-wrapped/mixtape/resolve`, {
       method: 'POST',
