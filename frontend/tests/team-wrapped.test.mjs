@@ -164,3 +164,44 @@ test('groupAudioTwinPins clusters shared cities, preserves unmapped entries, and
   assert.equal(unmapped.length, 1);
   assert.equal(unmapped[0].nickname, 'Soren');
 });
+
+test('Shared Team Wrapped public route and host Share controls stay isolated and URL-safe', () => {
+  const appSrc = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const pageSrc = readFileSync(new URL('../src/pages/TeamWrappedPage.tsx', import.meta.url), 'utf8');
+
+  // Public route wired independently from /host/*
+  assert.match(appSrc, /path="\/wrapped\/:token"\s+element=\{<SharedTeamWrappedPage\s*\/>\}/);
+
+  // Host view exposes Share dialog with QR code and HTTPS URL allowlisting helpers
+  assert.match(pageSrc, /function ShareTeamWrappedDialog/);
+  assert.match(pageSrc, /<QrCodeBox\s+url=\{shareUrl\}/);
+  assert.match(pageSrc, /safeSpotifyImageUrl\(/);
+  assert.match(pageSrc, /spotifyOpenLink\(/);
+
+  // Extract SharedTeamWrappedPage implementation and verify strict isolation from host controls/APIs
+  const sharedStart = pageSrc.indexOf('export function SharedTeamWrappedPage()');
+  assert.ok(sharedStart > 0, 'SharedTeamWrappedPage must be exported');
+  const sharedSrc = pageSrc.slice(sharedStart);
+
+  assert.match(sharedSrc, /api\s*\.getSharedTeamWrapped\(/);
+  assert.match(sharedSrc, /defaultMode="overview"/);
+  assert.match(sharedSrc, /readOnly:\s*true/);
+
+  for (const forbidden of [
+    'useSpotifyPlayer',
+    'getAuthMe',
+    'resolveTeamMixtape',
+    'createTeamPlaylist',
+    'enableTeamWrappedShare',
+    'disableTeamWrappedShare',
+    '/host/',
+    'Quiz Studio',
+  ]) {
+    assert.equal(
+      sharedSrc.includes(forbidden),
+      false,
+      `SharedTeamWrappedPage must not reference ${forbidden}`
+    );
+  }
+});
+

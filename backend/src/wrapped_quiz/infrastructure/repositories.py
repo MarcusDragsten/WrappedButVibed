@@ -30,6 +30,7 @@ def _quiz_to_domain(row: QuizORM) -> Quiz:
         host_id=row.host_id,
         title=row.title,
         intake_token=row.intake_token,
+        wrapped_share_token=row.wrapped_share_token,
         submissions_open=row.submissions_open,
         scoring=ScoringConfig(
             speed_bonus_enabled=bool(sc.get("speed_bonus_enabled", True)),
@@ -243,6 +244,7 @@ class SqlQuizRepository:
             host_id=quiz.host_id,
             title=quiz.title,
             intake_token=quiz.intake_token,
+            wrapped_share_token=quiz.wrapped_share_token,
             submissions_open=quiz.submissions_open,
             scoring_json=_scoring_to_dict(quiz.scoring),
             created_at=quiz.created_at,
@@ -261,6 +263,13 @@ class SqlQuizRepository:
         row = res.scalar_one_or_none()
         return _quiz_to_domain(row) if row else None
 
+    async def get_by_wrapped_share_token(self, token: str) -> Quiz | None:
+        if not token:
+            return None
+        res = await self._s.execute(select(QuizORM).where(QuizORM.wrapped_share_token == token))
+        row = res.scalar_one_or_none()
+        return _quiz_to_domain(row) if row else None
+
     async def list_by_host(self, host_id: str) -> list[Quiz]:
         res = await self._s.execute(
             select(QuizORM)
@@ -274,6 +283,7 @@ class SqlQuizRepository:
         if row is None:
             return quiz
         row.title = quiz.title
+        row.wrapped_share_token = quiz.wrapped_share_token
         row.submissions_open = quiz.submissions_open
         row.scoring_json = _scoring_to_dict(quiz.scoring)
         row.updated_at = quiz.updated_at

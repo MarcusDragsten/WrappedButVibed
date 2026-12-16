@@ -24,7 +24,9 @@ from wrapped_quiz.presentation.team_wrapped_schemas import (
     ResolvedMixtapeItemSchema,
     ResolveMixtapeRequestSchema,
     ResolveMixtapeResponseSchema,
+    SharedTeamWrappedResponseSchema,
     TeamWrappedResponseSchema,
+    TeamWrappedShareResponseSchema,
 )
 
 router = APIRouter(tags=["team-wrapped"])
@@ -56,6 +58,72 @@ async def get_team_wrapped(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ForbiddenError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+
+@router.post(
+    "/api/quizzes/{quiz_id}/team-wrapped/share",
+    response_model=TeamWrappedShareResponseSchema,
+)
+async def enable_team_wrapped_share(
+    quiz_id: str,
+    host: HostPrincipal = Depends(require_host),
+    service: QuizService = Depends(get_quiz_service),
+) -> TeamWrappedShareResponseSchema:
+    try:
+        quiz = await service.enable_wrapped_share(quiz_id, host.host_id)
+        return TeamWrappedShareResponseSchema(
+            enabled=bool(quiz.wrapped_share_token),
+            share_token=quiz.wrapped_share_token,
+        )
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+
+@router.delete(
+    "/api/quizzes/{quiz_id}/team-wrapped/share",
+    response_model=TeamWrappedShareResponseSchema,
+)
+async def disable_team_wrapped_share(
+    quiz_id: str,
+    host: HostPrincipal = Depends(require_host),
+    service: QuizService = Depends(get_quiz_service),
+) -> TeamWrappedShareResponseSchema:
+    try:
+        await service.disable_wrapped_share(quiz_id, host.host_id)
+        return TeamWrappedShareResponseSchema(enabled=False, share_token=None)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+
+@router.get(
+    "/api/shared/team-wrapped/{token}",
+    response_model=SharedTeamWrappedResponseSchema,
+)
+async def get_shared_team_wrapped(
+    token: str,
+    service: QuizService = Depends(get_quiz_service),
+) -> SharedTeamWrappedResponseSchema:
+    try:
+        quiz, stats, resolved_items = await service.get_shared_team_wrapped(token)
+        return SharedTeamWrappedResponseSchema.from_domain(
+            quiz,
+            stats,
+            resolved_mixtape=[
+                ResolvedMixtapeItemSchema(
+                    submission_id=item.submission_id,
+                    nickname=item.nickname,
+                    track=TrackRefSchema.from_domain(item.track) if item.track else None,
+                    album_image_url=item.album_image_url,
+                )
+                for item in resolved_items
+            ],
+        )
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
 @router.post(
