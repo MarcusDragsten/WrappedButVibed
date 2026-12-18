@@ -17,7 +17,7 @@ from wrapped_quiz.infrastructure.repositories import (
     SqlQuizRepository,
     SqlSubmissionRepository,
 )
-from wrapped_quiz.infrastructure.security import TokenCipher
+from wrapped_quiz.infrastructure.security import SlidingWindowRateLimiter, TokenCipher
 from wrapped_quiz.infrastructure.spotify import SpotifyAPIError, SpotifyClient
 from wrapped_quiz.infrastructure.ws_hub import WebSocketHub
 
@@ -47,6 +47,10 @@ def get_spotify_client(request: Request) -> SpotifyClient:
 
 def get_audio_preview_resolver(request: Request) -> AudioPreviewResolver:
     return request.app.state.audio_preview
+
+
+def get_auth_rate_limiter(request: Request) -> SlidingWindowRateLimiter:
+    return request.app.state.auth_rate_limiter
 
 
 def get_game_manager(request: Request) -> GameManager:

@@ -21,5 +21,7 @@ services:
         sync: false
       - key: HOST_SPOTIFY_IDS
         sync: false
+      - key: HOST_SIGNUP_CODE
+        sync: false
       - key: DEV_HOST_PASSPHRASE
         value: ""

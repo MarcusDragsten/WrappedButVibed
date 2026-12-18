@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 
 from wrapped_quiz.infrastructure.audio_preview import (
     AudioPreviewResolver,
@@ -14,6 +15,13 @@ from wrapped_quiz.infrastructure.audio_preview import (
     validate_preview_url,
 )
 from wrapped_quiz.infrastructure.config import Settings
+from wrapped_quiz.infrastructure.db import (
+    HostAccountORM,
+    HostSessionORM,
+    QuestionORM,
+    QuizORM,
+    SubmissionORM,
+)
 from wrapped_quiz.infrastructure.spotify import SpotifyClient
 from wrapped_quiz.presentation.app import create_app
 
@@ -147,6 +155,7 @@ def _make_app(
     audio_preview_resolver: AudioPreviewResolver | None = None,
     client_id: str = "cid",
     client_secret: str = "csecret",
+    host_signup_code: str = "",
 ):
     cfg = Settings(
         database_url=f"sqlite+aiosqlite:///{tmp_path / 'multi_host.db'}",
@@ -154,6 +163,7 @@ def _make_app(
         dev_host_passphrase="",
         spotify_client_id=client_id,
         spotify_client_secret=client_secret,
+        host_signup_code=host_signup_code,
     )
     return create_app(
         settings=cfg,
@@ -467,3 +477,244 @@ def test_spoiler_shield_safe_game_preview_and_audio_preview_endpoints(tmp_path: 
         # Another host cannot query Host A's room preview
         forbidden = other_client.get(f"/api/games/{pin}/questions/{q['id']}/preview")
         assert forbidden.status_code == 403
+
+
+def test_host_signup_invite_code_required_and_optional(tmp_path: Path) -> None:
+    open_app = _make_app(tmp_path / "open", client_id="", client_secret="")
+    (tmp_path / "open").mkdir()
+    with TestClient(open_app) as client:
+        assert client.get("/api/auth/me").json()["signup_invite_required"] is False
+        assert (
+            client.post(
+                "/api/auth/register",
+                json={"username": "open_host", "password": "password1234"},
+            ).status_code
+            == 201
+        )
+
+    gated_dir = tmp_path / "gated"
+    gated_dir.mkdir()
+    gated_app = _make_app(
+        gated_dir,
+        client_id="",
+        client_secret="",
+        host_signup_code="team-secret-2026",
+    )
+    with TestClient(gated_app) as client:
+        assert client.get("/api/auth/me").json()["signup_invite_required"] is True
+
+        missing = client.post(
+            "/api/auth/register",
+            json={"username": "invited_host", "password": "password1234"},
+        )
+        assert missing.status_code == 403
+
+        wrong = client.post(
+            "/api/auth/register",
+            json={
+                "username": "invited_host",
+                "password": "password1234",
+                "invite_code": "wrong-code",
+            },
+        )
+        assert wrong.status_code == 403
+
+        valid = client.post(
+            "/api/auth/register",
+            json={
+                "username": "invited_host",
+                "password": "password1234",
+                "invite_code": "team-secret-2026",
+            },
+        )
+        assert valid.status_code == 201
+
+
+def test_host_username_rejects_email_and_bad_handles(tmp_path: Path) -> None:
+    app = _make_app(tmp_path, client_id="", client_secret="")
+    with TestClient(app) as client:
+        email_res = client.post(
+            "/api/auth/register",
+            json={"username": "astrid@team.com", "password": "password1234"},
+        )
+        assert email_res.status_code == 400
+        assert "email" in email_res.json()["detail"].lower()
+
+        bad_start = client.post(
+            "/api/auth/register",
+            json={"username": ".leadingdot", "password": "password1234"},
+        )
+        assert bad_start.status_code == 400
+
+        ok = client.post(
+            "/api/auth/register",
+            json={"username": "dj.astrid_26", "password": "password1234"},
+        )
+        assert ok.status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_delete_host_account_cascades_sessions_quizzes_submissions_and_questions(
+    tmp_path: Path,
+) -> None:
+    app = _make_app(tmp_path, client_id="", client_secret="")
+    with (
+        TestClient(app) as host_a,
+        TestClient(app) as host_a_second_session,
+        TestClient(app) as host_b,
+    ):
+        reg_a = host_a.post(
+            "/api/auth/register",
+            json={"username": "delete_me", "password": "password1234"},
+        )
+        assert reg_a.status_code == 201
+        host_a_id = reg_a.json()["host_id"]
+        assert (
+            host_a_second_session.post(
+                "/api/auth/login",
+                json={"username": "delete_me", "password": "password1234"},
+            ).status_code
+            == 200
+        )
+        assert (
+            host_b.post(
+                "/api/auth/register",
+                json={"username": "keep_me", "password": "password1234"},
+            ).status_code
+            == 201
+        )
+
+        # Host A creates a quiz with a submission and a question
+        quiz_a = host_a.post("/api/quizzes", json={"title": "Doomed Quiz"}).json()
+        assert (
+            host_a.post(
+                f"/api/intake/{quiz_a['intake_token']}",
+                json={"nickname": "Astrid", "top_songs": ["Midnight City - M83"]},
+            ).status_code
+            == 201
+        )
+        assert (
+            host_a.post(
+                f"/api/quizzes/{quiz_a['id']}/questions",
+                json={
+                    "category": "top_song_mystery",
+                    "kind": "multiple_choice",
+                    "prompt": "Whose #1 song?",
+                    "options": ["Astrid", "Henrik"],
+                    "correct_option_index": 0,
+                },
+            ).status_code
+            == 201
+        )
+
+        # Host B creates a quiz that must survive Host A's deletion
+        quiz_b = host_b.post("/api/quizzes", json={"title": "Safe Quiz"}).json()
+        assert (
+            host_b.post(
+                f"/api/intake/{quiz_b['intake_token']}",
+                json={"nickname": "Henrik", "top_songs": ["Bohemian Rhapsody - Queen"]},
+            ).status_code
+            == 201
+        )
+
+        # Host A deletes account
+        deleted = host_a.delete("/api/auth/account")
+        assert deleted.status_code == 200
+        assert deleted.json() == {"ok": True}
+
+        # Both sessions for Host A are invalidated and login fails
+        assert host_a.get("/api/auth/me").json()["authenticated"] is False
+        assert host_a_second_session.get("/api/auth/me").json()["authenticated"] is False
+        assert (
+            host_a.post(
+                "/api/auth/login",
+                json={"username": "delete_me", "password": "password1234"},
+            ).status_code
+            == 401
+        )
+
+        # Host B and their data remain intact
+        assert [q["id"] for q in host_b.get("/api/quizzes").json()] == [quiz_b["id"]]
+
+        # Verify SQLite rows for Host A were completely removed (even without FK pragma)
+        async with app.state.db.session_factory() as session:
+            assert (
+                await session.scalar(
+                    select(func.count())
+                    .select_from(HostAccountORM)
+                    .where(HostAccountORM.username == "delete_me")
+                )
+                == 0
+            )
+            assert (
+                await session.scalar(
+                    select(func.count())
+                    .select_from(QuizORM)
+                    .where(QuizORM.id == quiz_a["id"])
+                )
+                == 0
+            )
+            assert (
+                await session.scalar(
+                    select(func.count())
+                    .select_from(SubmissionORM)
+                    .where(SubmissionORM.quiz_id == quiz_a["id"])
+                )
+                == 0
+            )
+            assert (
+                await session.scalar(
+                    select(func.count())
+                    .select_from(QuestionORM)
+                    .where(QuestionORM.quiz_id == quiz_a["id"])
+                )
+                == 0
+            )
+            assert (
+                await session.scalar(
+                    select(func.count())
+                    .select_from(HostSessionORM)
+                    .where(HostSessionORM.host_id == host_a_id)
+                )
+                == 0
+            )
+
+
+def test_auth_rate_limiter_blocks_excessive_requests_with_429_and_retry_after(
+    tmp_path: Path,
+) -> None:
+    app = _make_app(tmp_path, client_id="", client_secret="")
+    with TestClient(app) as client:
+        headers = {"X-Forwarded-For": "198.51.100.10"}
+        for _ in range(10):
+            res = client.post(
+                "/api/auth/login",
+                json={"username": "nobody", "password": "wrong-password"},
+                headers=headers,
+            )
+            assert res.status_code == 401
+
+        blocked = client.post(
+            "/api/auth/login",
+            json={"username": "nobody", "password": "wrong-password"},
+            headers=headers,
+        )
+        assert blocked.status_code == 429
+        assert int(blocked.headers["Retry-After"]) >= 1
+
+        # Spoofing a different leftmost IP while behind the same rightmost proxy IP stays blocked
+        spoofed = client.post(
+            "/api/auth/register",
+            json={"username": "new_user", "password": "password1234"},
+            headers={"X-Forwarded-For": "203.0.113.9, 198.51.100.10"},
+        )
+        assert spoofed.status_code == 429
+
+        # A distinct client IP is unaffected
+        other_ip = client.post(
+            "/api/auth/register",
+            json={"username": "other_ip_host", "password": "password1234"},
+            headers={"X-Forwarded-For": "198.51.100.11"},
+        )
+        assert other_ip.status_code == 201
+

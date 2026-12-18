@@ -128,7 +128,12 @@ const jsonHeaders = { 'Content-Type': 'application/json' };
 
 export const api = {
   getAuthMe: () => request<AuthState>('/api/auth/me'),
-  registerHost: (payload: { username: string; password: string; display_name?: string }) =>
+  registerHost: (payload: {
+    username: string;
+    password: string;
+    display_name?: string;
+    invite_code?: string;
+  }) =>
     request<{ host_id: string; username: string; display_name: string }>('/api/auth/register', {
       method: 'POST',
       headers: jsonHeaders,
@@ -140,6 +145,7 @@ export const api = {
       headers: jsonHeaders,
       body: JSON.stringify(payload),
     }),
+  deleteHostAccount: () => request<{ ok: boolean }>('/api/auth/account', { method: 'DELETE' }),
   devLogin: (passphrase: string, display_name: string) =>
     request<{ display_name: string }>('/api/auth/dev-login', {
       method: 'POST',

@@ -5,15 +5,27 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wrapped_quiz.infrastructure.config import Settings
-from wrapped_quiz.infrastructure.db import HostAccountORM, HostSessionORM, OAuthStateORM
-from wrapped_quiz.infrastructure.security import TokenCipher, hash_password, verify_password
+from wrapped_quiz.infrastructure.db import (
+    HostAccountORM,
+    HostSessionORM,
+    OAuthStateORM,
+    QuestionORM,
+    QuizORM,
+    SubmissionORM,
+)
+from wrapped_quiz.infrastructure.security import (
+    SlidingWindowRateLimiter,
+    TokenCipher,
+    hash_password,
+    verify_password,
+)
 from wrapped_quiz.infrastructure.spotify import (
     SpotifyAPIError,
     SpotifyClient,
@@ -23,6 +35,7 @@ from wrapped_quiz.presentation.deps import (
     SESSION_COOKIE,
     HostPrincipal,
     get_app_settings,
+    get_auth_rate_limiter,
     get_cipher,
     get_db_session,
     get_optional_host,
@@ -37,19 +50,43 @@ from wrapped_quiz.presentation.schemas import (
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-_USERNAME_RE = re.compile(r"^[a-z0-9._-]{3,40}$")
-_EMAIL_RE = re.compile(r"^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$")
+_USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,39}$")
 
 
 def _normalize_username(raw: str) -> str:
     clean = raw.strip().lower()
+    if "@" in clean:
+        raise ValueError("Use a username handle, not an email address.")
     if len(clean) < 3 or len(clean) > 40:
         raise ValueError("Username must be 3 to 40 characters.")
-    if not (_USERNAME_RE.match(clean) or _EMAIL_RE.match(clean)):
+    if not _USERNAME_RE.match(clean):
         raise ValueError(
-            "Username may contain letters, digits, '.', '_', '-', or be a valid email address."
+            "Username must start with a letter or digit and use only "
+            "letters, digits, '.', '_', or '-'."
         )
     return clean
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        # Use the rightmost hop appended by our reverse proxy to avoid spoofed leftmost values.
+        parts = [part.strip() for part in forwarded.split(",") if part.strip()]
+        if parts:
+            return parts[-1]
+    return request.client.host if request.client else "unknown"
+
+
+def _enforce_auth_rate_limit(
+    request: Request, limiter: SlidingWindowRateLimiter
+) -> None:
+    allowed, retry_after = limiter.check(f"auth:{_client_ip(request)}")
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many authentication attempts. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
 
 
 def _set_session_cookie(response: Response, session_id: str, settings: Settings) -> None:
@@ -88,17 +125,31 @@ async def get_auth_me(
         "spotify_configured": settings.spotify_configured,
         "spotify_catalog_available": catalog_available,
         "dev_login_enabled": bool(settings.dev_host_passphrase),
+        "signup_invite_required": settings.signup_invite_required,
     }
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register_host_account(
     body: HostRegisterSchema,
+    request: Request,
     response: Response,
     db_session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_app_settings),
     spotify: SpotifyClient = Depends(get_spotify_client),
+    limiter: SlidingWindowRateLimiter = Depends(get_auth_rate_limiter),
 ) -> dict:
+    _enforce_auth_rate_limit(request, limiter)
+
+    if settings.signup_invite_required:
+        expected = settings.host_signup_code.strip()
+        provided = body.invite_code.strip()
+        if not provided or not secrets.compare_digest(provided, expected):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="A valid host invite code is required to create an account.",
+            )
+
     try:
         username = _normalize_username(body.username)
     except ValueError as exc:
@@ -157,11 +208,15 @@ async def register_host_account(
 @router.post("/login")
 async def login_host_account(
     body: HostLoginSchema,
+    request: Request,
     response: Response,
     db_session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_app_settings),
     spotify: SpotifyClient = Depends(get_spotify_client),
+    limiter: SlidingWindowRateLimiter = Depends(get_auth_rate_limiter),
 ) -> dict:
+    _enforce_auth_rate_limit(request, limiter)
+
     username = body.username.strip().lower()
     account = await db_session.scalar(
         select(HostAccountORM).where(HostAccountORM.username == username)
@@ -340,5 +395,42 @@ async def logout(
             delete(HostSessionORM).where(HostSessionORM.id == host.session_id)
         )
         await db_session.commit()
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return {"ok": True}
+
+
+@router.delete("/account")
+async def delete_host_account(
+    response: Response,
+    host: HostPrincipal = Depends(require_host),
+    db_session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    if host.auth_mode != "account" or not host.host_id.startswith("account:"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only host accounts can be deleted here.",
+        )
+
+    account_id = host.host_id.removeprefix("account:")
+    quiz_ids = list(
+        await db_session.scalars(select(QuizORM.id).where(QuizORM.host_id == host.host_id))
+    )
+    if quiz_ids:
+        # Delete children explicitly so SQLite (PRAGMA foreign_keys off by default) cleans up too.
+        await db_session.execute(
+            delete(SubmissionORM).where(SubmissionORM.quiz_id.in_(quiz_ids))
+        )
+        await db_session.execute(
+            delete(QuestionORM).where(QuestionORM.quiz_id.in_(quiz_ids))
+        )
+        await db_session.execute(delete(QuizORM).where(QuizORM.id.in_(quiz_ids)))
+
+    await db_session.execute(
+        delete(HostSessionORM).where(HostSessionORM.host_id == host.host_id)
+    )
+    await db_session.execute(
+        delete(HostAccountORM).where(HostAccountORM.id == account_id)
+    )
+    await db_session.commit()
     response.delete_cookie(SESSION_COOKIE, path="/")
     return {"ok": True}

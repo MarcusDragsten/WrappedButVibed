@@ -123,6 +123,13 @@ export function HomePage() {
           </section>
         </div>
       </main>
+
+      <footer className="mx-auto flex max-w-6xl items-center justify-between border-t border-[#2A3137] px-6 py-6 text-xs text-[#8B9690]">
+        <span>WrappedButVibed — Spotify Wrapped quiz host</span>
+        <Link to="/privacy" className="underline underline-offset-4 hover:text-[#F5F7F5]">
+          Privacy
+        </Link>
+      </footer>
     </div>
   );
 }

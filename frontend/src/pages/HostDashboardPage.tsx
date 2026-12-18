@@ -13,12 +13,15 @@ export function HostDashboardPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [accountDisplayName, setAccountDisplayName] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
   const [passphrase, setPassphrase] = useState('');
   const [displayName, setDisplayName] = useState('Quiz Host');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [quizToDelete, setQuizToDelete] = useState<Quiz | null>(null);
   const [deletingQuiz, setDeletingQuiz] = useState(false);
+  const [deleteAccountOpen, setDeleteAccountOpen] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -47,6 +50,7 @@ export function HostDashboardPage() {
           username: username.trim(),
           password,
           display_name: accountDisplayName.trim(),
+          invite_code: auth?.signup_invite_required ? inviteCode.trim() : undefined,
         });
       } else {
         await api.loginHost({
@@ -55,6 +59,7 @@ export function HostDashboardPage() {
         });
       }
       setPassword('');
+      setInviteCode('');
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed.');
@@ -124,6 +129,25 @@ export function HostDashboardPage() {
     await api.logout();
     setQuizzes([]);
     await refresh();
+  }
+
+  async function handleConfirmDeleteAccount() {
+    setError('');
+    setDeletingAccount(true);
+    try {
+      await api.deleteHostAccount();
+      setDeleteAccountOpen(false);
+      setQuizzes([]);
+      setUsername('');
+      setPassword('');
+      setAccountDisplayName('');
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete account.');
+      setDeleteAccountOpen(false);
+    } finally {
+      setDeletingAccount(false);
+    }
   }
 
   if (!auth) {
@@ -212,7 +236,7 @@ export function HostDashboardPage() {
             </p>
             <div>
               <label htmlFor="host-username" className="block text-sm text-[#B3BDB8] mb-1">
-                Username or Email
+                Username
               </label>
               <input
                 id="host-username"
@@ -222,9 +246,14 @@ export function HostDashboardPage() {
                 autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="e.g. dj.astrid or astrid@team.com"
+                placeholder="e.g. dj.astrid"
                 className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
               />
+              {accountMode === 'register' && (
+                <p className="mt-1 text-xs text-[#8B9690]">
+                  Handle only (letters, digits, ., _, -) — no email address is collected.
+                </p>
+              )}
             </div>
             {accountMode === 'register' && (
               <div>
@@ -237,6 +266,24 @@ export function HostDashboardPage() {
                   value={accountDisplayName}
                   onChange={(e) => setAccountDisplayName(e.target.value)}
                   placeholder="Shown in Host Studio"
+                  className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                />
+              </div>
+            )}
+            {accountMode === 'register' && auth.signup_invite_required && (
+              <div>
+                <label htmlFor="host-invite-code" className="block text-sm text-[#B3BDB8] mb-1">
+                  Invite Code
+                </label>
+                <input
+                  id="host-invite-code"
+                  type="password"
+                  required
+                  maxLength={128}
+                  autoComplete="off"
+                  value={inviteCode}
+                  onChange={(e) => setInviteCode(e.target.value)}
+                  placeholder="Ask the server admin for the host invite code"
                   className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
                 />
               </div>
@@ -332,6 +379,13 @@ export function HostDashboardPage() {
               </button>
             </form>
           )}
+
+          <footer className="pt-2 text-center text-xs text-[#8B9690]">
+            <Link to="/privacy" className="underline underline-offset-4 hover:text-[#F5F7F5]">
+              Privacy Notice
+            </Link>{' '}
+            — see what data is stored and how to delete it.
+          </footer>
         </div>
       </div>
     );
@@ -464,6 +518,21 @@ export function HostDashboardPage() {
             ))}
           </div>
         )}
+        <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-[#2A3137] pt-6 text-xs text-[#8B9690]">
+          <Link to="/privacy" className="underline underline-offset-4 hover:text-[#F5F7F5]">
+            Privacy Notice
+          </Link>
+          {auth.host?.auth_mode === 'account' && (
+            <button
+              type="button"
+              onClick={() => setDeleteAccountOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2A3137] px-3 py-1.5 text-xs font-semibold text-[#8B9690] hover:border-[#E84545] hover:text-[#E84545]"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Delete Account
+            </button>
+          )}
+        </footer>
       </main>
 
       <ConfirmDialog
@@ -475,6 +544,17 @@ export function HostDashboardPage() {
         busy={deletingQuiz}
         onConfirm={handleConfirmDeleteQuiz}
         onCancel={() => setQuizToDelete(null)}
+      />
+
+      <ConfirmDialog
+        open={deleteAccountOpen}
+        title="Delete your Host Account?"
+        description="This permanently deletes your host account, all active sessions, all your quizzes, and every collected Wrapped submission. This action cannot be undone."
+        confirmPhrase="DELETE"
+        confirmLabel="Delete Account"
+        busy={deletingAccount}
+        onConfirm={handleConfirmDeleteAccount}
+        onCancel={() => setDeleteAccountOpen(false)}
       />
     </div>
   );

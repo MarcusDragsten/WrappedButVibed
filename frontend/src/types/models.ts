@@ -129,6 +129,7 @@ export interface AuthState {
   spotify_configured: boolean;
   spotify_catalog_available: boolean;
   dev_login_enabled: boolean;
+  signup_invite_required: boolean;
 }
 
 export interface SpotifyPlaylist {

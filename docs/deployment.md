@@ -30,6 +30,7 @@ Copy `.env.example` to `.env` for local runs. In production, Render injects thes
 | `SPOTIFY_CLIENT_SECRET` | Empty | Spotify App Client Secret | Optional confidential client secret sent on token exchange/refresh |
 | `SPOTIFY_REDIRECT_URI` | `http://127.0.0.1:8000/api/auth/spotify/callback` | `https://<app>.onrender.com/api/auth/spotify/callback` | Must match a Redirect URI in the Spotify Developer Dashboard |
 | `HOST_SPOTIFY_IDS` | Empty (any Spotify user) | Comma-separated user IDs | Restricts which Spotify accounts can log in as host |
+| `HOST_SIGNUP_CODE` | Empty (open signup) | Optional shared invite code | When set, new Host Account registrations must enter this invite code |
 | `DEV_HOST_PASSPHRASE` | `wrapped2026` | Empty `""` (disabled) | Local fallback passphrase login when Spotify OAuth is not configured |
 | `STATIC_DIR` | Auto-detected `frontend/dist` | `/app/frontend/dist` (in Docker) | Directory containing the built React SPA served by FastAPI |
 

@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     spotify_client_secret: str = ""
     spotify_redirect_uri: str = "http://127.0.0.1:8000/api/auth/spotify/callback"
     host_spotify_ids: str = ""
+    host_signup_code: str = ""
 
     dev_host_passphrase: str = "wrapped2026"
     static_dir: str = ""
@@ -65,6 +66,10 @@ class Settings(BaseSettings):
     @property
     def spotify_configured(self) -> bool:
         return bool(self.spotify_client_id.strip())
+
+    @property
+    def signup_invite_required(self) -> bool:
+        return bool(self.host_signup_code.strip())
 
     @property
     def allowed_spotify_ids(self) -> set[str]:

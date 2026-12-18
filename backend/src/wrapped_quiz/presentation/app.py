@@ -12,7 +12,7 @@ from wrapped_quiz.application.game_service import GameManager
 from wrapped_quiz.infrastructure.audio_preview import AudioPreviewResolver
 from wrapped_quiz.infrastructure.config import Settings, get_settings
 from wrapped_quiz.infrastructure.db import Database
-from wrapped_quiz.infrastructure.security import TokenCipher
+from wrapped_quiz.infrastructure.security import SlidingWindowRateLimiter, TokenCipher
 from wrapped_quiz.infrastructure.spotify import SpotifyClient
 from wrapped_quiz.infrastructure.ws_hub import WebSocketHub
 from wrapped_quiz.presentation import (
@@ -52,6 +52,7 @@ def create_app(
         client_secret=cfg.spotify_client_secret,
     )
     app.state.audio_preview = audio_preview_resolver or AudioPreviewResolver()
+    app.state.auth_rate_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=900)
     app.state.game_manager = GameManager()
     app.state.ws_hub = WebSocketHub()
 
