@@ -31,11 +31,13 @@ import { CopySubmissionsModal } from '../components/CopySubmissionsModal';
 import { QrCodeBox } from '../components/QrCodeBox';
 import { SpotifyTrackPicker } from '../components/SpotifyTrackPicker';
 import { SubmissionAuditPanel } from '../components/SubmissionAuditPanel';
+import { usePreviewAudioPlayer } from '../hooks/usePreviewAudioPlayer';
 import { useSpotifyPlayer } from '../hooks/useSpotifyPlayer';
 import { formatCopySubmissionsNotice } from '../utils/copySubmissions';
 import {
   clampCueSeconds,
   CUE_OFFSET_PRESETS_SEC,
+  safePreviewAudioUrl,
   spotifyOpenLink,
 } from '../utils/spotifyPlayback';
 import {
@@ -201,8 +203,15 @@ export function QuizStudioPage() {
     pause: spotifyPause,
     unlockAudio: spotifyUnlockAudio,
   } = spotify;
+  const previewPlayer = usePreviewAudioPlayer();
+  const {
+    unlockAudio: previewUnlockAudio,
+    playUrl: previewPlayUrl,
+    stop: previewStop,
+  } = previewPlayer;
   const [previewMeta, setPreviewMeta] = useState<{ uri: string; startMs: number } | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewError, setPreviewError] = useState('');
   const previewReqIdRef = useRef(0);
 
   // Scoring form state
@@ -247,31 +256,65 @@ export function QuizStudioPage() {
     previewReqIdRef.current += 1;
     setPreviewMeta(null);
     setPreviewBusy(false);
+    setPreviewError('');
+    previewStop();
     void spotifyPause();
-  }, [spotifyPause]);
+  }, [spotifyPause, previewStop]);
 
   const handlePlayTrackPreview = useCallback(async () => {
-    if (!draft?.track || !auth?.host?.spotify_connected) return;
-    spotifyUnlockAudio();
-    const { uri, start_ms } = draft.track;
+    if (!draft?.track) return;
+    const { uri, start_ms, name, artist } = draft.track;
     const reqId = ++previewReqIdRef.current;
+    setPreviewError('');
     setPreviewBusy(true);
+
+    if (auth?.host?.spotify_connected) {
+      spotifyUnlockAudio();
+      try {
+        const deviceId = await spotifyActivate();
+        if (previewReqIdRef.current !== reqId) {
+          if (deviceId) void spotifyPause();
+          return;
+        }
+        if (!deviceId) {
+          setPreviewMeta(null);
+          return;
+        }
+        const started = await spotifyPlayTrack(uri, start_ms, deviceId);
+        if (previewReqIdRef.current !== reqId) {
+          if (started) void spotifyPause();
+          return;
+        }
+        setPreviewMeta(started ? { uri, startMs: start_ms } : null);
+      } finally {
+        if (previewReqIdRef.current === reqId) {
+          setPreviewBusy(false);
+        }
+      }
+      return;
+    }
+
+    previewUnlockAudio();
     try {
-      const deviceId = await spotifyActivate();
-      if (previewReqIdRef.current !== reqId) {
-        if (deviceId) void spotifyPause();
-        return;
-      }
-      if (!deviceId) {
+      const res = await api.getAudioPreview(name, artist);
+      if (previewReqIdRef.current !== reqId) return;
+      const safeUrl = safePreviewAudioUrl(res.preview_url);
+      if (!safeUrl) {
         setPreviewMeta(null);
+        setPreviewError('No 30s preview clip found for this track — use Open in Spotify.');
         return;
       }
-      const started = await spotifyPlayTrack(uri, start_ms, deviceId);
+      const started = await previewPlayUrl(safeUrl);
       if (previewReqIdRef.current !== reqId) {
-        if (started) void spotifyPause();
+        if (started) previewStop();
         return;
       }
-      setPreviewMeta(started ? { uri, startMs: start_ms } : null);
+      setPreviewMeta(started ? { uri, startMs: 0 } : null);
+    } catch {
+      if (previewReqIdRef.current === reqId) {
+        setPreviewMeta(null);
+        setPreviewError('Could not load 30s preview — use Open in Spotify.');
+      }
     } finally {
       if (previewReqIdRef.current === reqId) {
         setPreviewBusy(false);
@@ -284,6 +327,9 @@ export function QuizStudioPage() {
     spotifyActivate,
     spotifyPlayTrack,
     spotifyPause,
+    previewUnlockAudio,
+    previewPlayUrl,
+    previewStop,
   ]);
 
   const closeQuestionEditor = useCallback(() => {
@@ -1027,7 +1073,7 @@ export function QuizStudioPage() {
                     <SearchCheck className="h-4 w-4 text-[#1ED760]" aria-hidden="true" />
                     {auditing
                       ? 'Checking...'
-                      : auth?.host?.spotify_connected
+                      : auth?.host?.spotify_catalog_available || auth?.host?.spotify_connected
                         ? 'Check Data & Spotify'
                         : 'Check Data'}
                   </button>
@@ -1825,17 +1871,20 @@ export function QuizStudioPage() {
                 const startSec = Math.floor(draft.track.start_ms / 1000);
                 const spotifyConnected = Boolean(auth?.host?.spotify_connected);
                 const isPreviewActive = Boolean(
-                  previewMeta && !spotify.isPaused && previewMeta.uri === draft.track.uri
+                  previewMeta &&
+                    previewMeta.uri === draft.track.uri &&
+                    (spotifyConnected ? !spotify.isPaused : !previewPlayer.isPaused)
                 );
                 const offsetChanged =
-                  isPreviewActive && previewMeta?.startMs !== draft.track.start_ms;
-                const showPreviewFallback =
-                  !spotifyConnected ||
-                  spotify.status === 'non_premium' ||
-                  spotify.status === 'error' ||
-                  (!isPreviewActive &&
-                    (Boolean(spotify.playbackError) ||
-                      spotify.statusMessage.startsWith('Could not start')));
+                  spotifyConnected && isPreviewActive && previewMeta?.startMs !== draft.track.start_ms;
+                const nonSpotifyPreviewMsg = previewError || previewPlayer.error;
+                const showPreviewFallback = spotifyConnected
+                  ? spotify.status === 'non_premium' ||
+                    spotify.status === 'error' ||
+                    (!isPreviewActive &&
+                      (Boolean(spotify.playbackError) ||
+                        spotify.statusMessage.startsWith('Could not start')))
+                  : Boolean(nonSpotifyPreviewMsg) || !isPreviewActive;
 
                 return (
                   <div className="rounded-xl border border-[#2A3137] bg-[#0B0D0E] p-3.5 space-y-2.5">
@@ -1899,12 +1948,14 @@ export function QuizStudioPage() {
                             <button
                               type="button"
                               onClick={handlePlayTrackPreview}
-                              disabled={!spotifyConnected || previewBusy}
+                              disabled={previewBusy}
                               className="inline-flex items-center gap-1.5 rounded-lg border border-[#1ED760] bg-[#1D2226] px-3 py-1.5 text-sm font-semibold text-[#1ED760] hover:bg-[#1ED760] hover:text-[#071A0D] disabled:opacity-40"
                             >
                               <Play className="h-3.5 w-3.5" aria-hidden="true" />
                               {previewBusy
-                                ? 'Connecting...'
+                                ? spotifyConnected
+                                  ? 'Connecting...'
+                                  : 'Loading preview...'
                                 : offsetChanged
                                   ? `Play Preview (${startSec}s)`
                                   : 'Play Preview'}
@@ -1926,9 +1977,10 @@ export function QuizStudioPage() {
 
                     {showPreviewFallback ? (
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#B3BDB8]">
-                        <span>
+                        <span className={nonSpotifyPreviewMsg ? 'text-[#F5B82E]' : undefined}>
                           {!spotifyConnected
-                            ? 'Connect Spotify to preview tracks in-browser.'
+                            ? nonSpotifyPreviewMsg ||
+                              'Play a 30s in-browser preview clip, or open the full track in Spotify.'
                             : spotify.playbackError ||
                               spotify.statusMessage ||
                               'In-browser Spotify playback unavailable. Use Open in Spotify.'}
@@ -1945,7 +1997,9 @@ export function QuizStudioPage() {
                       </div>
                     ) : isPreviewActive ? (
                       <p className="text-xs text-[#1ED760]">
-                        Playing preview from {Math.floor((previewMeta?.startMs ?? 0) / 1000)}s
+                        {spotifyConnected
+                          ? `Playing preview from ${Math.floor((previewMeta?.startMs ?? 0) / 1000)}s`
+                          : 'Playing 30s audio preview clip'}
                       </p>
                     ) : null}
                   </div>
@@ -1976,6 +2030,9 @@ export function QuizStudioPage() {
       {pickerOpen && draft && (
         <SpotifyTrackPicker
           spotifyConnected={Boolean(auth?.host?.spotify_connected)}
+          spotifyCatalogAvailable={Boolean(
+            auth?.host?.spotify_catalog_available ?? auth?.spotify_catalog_available
+          )}
           initialTrack={draft.track}
           initialQuery={!draft.track ? (extractExpectedSong(draft) ?? '') : ''}
           onSelect={(track: TrackRef) => {

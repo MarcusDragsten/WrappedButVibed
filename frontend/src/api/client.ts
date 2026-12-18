@@ -128,6 +128,18 @@ const jsonHeaders = { 'Content-Type': 'application/json' };
 
 export const api = {
   getAuthMe: () => request<AuthState>('/api/auth/me'),
+  registerHost: (payload: { username: string; password: string; display_name?: string }) =>
+    request<{ host_id: string; username: string; display_name: string }>('/api/auth/register', {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify(payload),
+    }),
+  loginHost: (payload: { username: string; password: string }) =>
+    request<{ host_id: string; username: string; display_name: string }>('/api/auth/login', {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify(payload),
+    }),
   devLogin: (passphrase: string, display_name: string) =>
     request<{ display_name: string }>('/api/auth/dev-login', {
       method: 'POST',
@@ -324,6 +336,11 @@ export const api = {
     request<TrackRef[]>(`/api/spotify/playlists/${playlistId}/items`),
   searchTracks: (q: string) =>
     request<TrackRef[]>(`/api/spotify/search?q=${encodeURIComponent(q)}&limit=10`),
+  getAudioPreview: (title: string, artist = '') => {
+    const params = new URLSearchParams({ title });
+    if (artist.trim()) params.set('artist', artist.trim());
+    return request<{ preview_url: string | null }>(`/api/audio/preview?${params.toString()}`);
+  },
 
   createGame: (quizId: string) =>
     request<{ pin: string; host_token: string; quiz_title: string; question_count: number }>(
@@ -337,6 +354,10 @@ export const api = {
   getGameInfo: (pin: string) =>
     request<{ pin: string; quiz_title: string; phase: string; player_count: number }>(
       `/api/games/${encodeURIComponent(pin.toUpperCase())}`
+    ),
+  getGameQuestionPreview: (pin: string, questionId: string) =>
+    request<{ preview_url: string | null }>(
+      `/api/games/${encodeURIComponent(pin.toUpperCase())}/questions/${encodeURIComponent(questionId)}/preview`
     ),
   joinGame: (pin: string, nickname: string, reconnect_token?: string | null) =>
     request<{ pin: string; player_id: string; nickname: string; reconnect_token: string }>(

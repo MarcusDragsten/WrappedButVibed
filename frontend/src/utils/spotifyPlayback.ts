@@ -97,6 +97,57 @@ export function safeSpotifyImageUrl(url?: string | null): string | null {
   }
 }
 
+const PREVIEW_AUDIO_HOST_SUFFIXES = ['.mzstatic.com', '.apple.com'] as const;
+
+export function safePreviewAudioUrl(url?: string | null): string | null {
+  if (!url || typeof url !== 'string' || /\s/.test(url) || url.includes('..')) {
+    return null;
+  }
+  try {
+    const parsed = new URL(url);
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.port ||
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return null;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host)) {
+      return null;
+    }
+    const allowedSuffix = PREVIEW_AUDIO_HOST_SUFFIXES.find(
+      (suffix) => host.endsWith(suffix) && host.length > suffix.length
+    );
+    if (!allowedSuffix) {
+      return null;
+    }
+    if (!parsed.pathname.startsWith('/') || parsed.pathname.includes('..')) {
+      return null;
+    }
+    const segments = parsed.pathname.slice(1).split('/');
+    if (
+      segments.length === 0 ||
+      segments.some(
+        (seg) => !seg || seg === '.' || seg === '..' || !/^[A-Za-z0-9_.-]+$/.test(seg)
+      )
+    ) {
+      return null;
+    }
+    const prefix = host.slice(0, host.length - allowedSuffix.length);
+    if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(prefix)) {
+      return null;
+    }
+    const encodedPath = segments.map((seg) => encodeURIComponent(seg)).join('/');
+    return `https://${prefix}${allowedSuffix}/${encodedPath}`;
+  } catch {
+    return null;
+  }
+}
+
 export function formatSpotifyPlaybackError(status: number, bodyText?: string): string {
   let detail = '';
   let reason = '';
@@ -325,11 +376,23 @@ export function getDeckAlertMessage({
   sdkStatus,
   sdkMessage,
   playbackError,
+  playbackMode = 'spotify',
 }: {
   sdkStatus: string;
   sdkMessage: string;
   playbackError: string;
+  playbackMode?: 'spotify' | 'preview';
 }): DeckAlert | null {
+  if (playbackMode === 'preview') {
+    if (playbackError) {
+      return {
+        text: playbackError,
+        tone: 'warning',
+        showReconnect: false,
+      };
+    }
+    return null;
+  }
   if (playbackError) {
     return {
       text: playbackError,

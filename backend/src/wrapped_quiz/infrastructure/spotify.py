@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import secrets
@@ -79,6 +80,48 @@ class SpotifyClient:
         self._search_cache: OrderedDict[tuple[str, int], tuple[float, list[TrackRef]]] = (
             OrderedDict()
         )
+        self._app_token: str | None = None
+        self._app_token_expires_at: float = 0.0
+        self._app_token_lock = asyncio.Lock()
+
+    @property
+    def has_client_credentials(self) -> bool:
+        return bool(self._client_id.strip() and self._client_secret.strip())
+
+    async def get_app_access_token(self) -> str:
+        if not self.has_client_credentials:
+            raise SpotifyAPIError(503, "Spotify client credentials are not configured.")
+
+        # Refresh 60s before expiry to avoid racing near token expiration
+        if self._app_token and time.monotonic() < self._app_token_expires_at - 60.0:
+            return self._app_token
+
+        async with self._app_token_lock:
+            if self._app_token and time.monotonic() < self._app_token_expires_at - 60.0:
+                return self._app_token
+
+            basic = base64.b64encode(
+                f"{self._client_id}:{self._client_secret}".encode()
+            ).decode("ascii")
+            client = self._http()
+            resp = await client.post(
+                f"{SPOTIFY_ACCOUNTS_BASE}/api/token",
+                data={"grant_type": "client_credentials"},
+                headers={"Authorization": f"Basic {basic}"},
+            )
+            if resp.status_code >= 400:
+                raise SpotifyAPIError(
+                    resp.status_code,
+                    f"Client credentials token fetch failed: {resp.text}",
+                )
+            payload = resp.json()
+            token = payload.get("access_token")
+            if not token:
+                raise SpotifyAPIError(502, "Spotify returned no access_token.")
+            expires_in = int(payload.get("expires_in", 3600))
+            self._app_token = token
+            self._app_token_expires_at = time.monotonic() + expires_in
+            return token
 
     def _http(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:

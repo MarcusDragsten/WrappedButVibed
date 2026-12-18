@@ -20,11 +20,13 @@ import {
 
 interface SpotifyPlayerDeckProps {
   track: LiveTrackPayload | null;
+  playbackMode?: 'spotify' | 'preview';
   sdkStatus: SdkStatus;
   sdkMessage: string;
   playbackError?: string;
   isPaused: boolean;
   volume: number;
+  previewLoading?: boolean;
   onActivate: () => void;
   onReconnect?: () => void;
   onPlayTrack: (uri: string, startMs: number) => void;
@@ -35,11 +37,13 @@ interface SpotifyPlayerDeckProps {
 
 export function SpotifyPlayerDeck({
   track,
+  playbackMode = 'spotify',
   sdkStatus,
   sdkMessage,
   playbackError = '',
   isPaused,
   volume,
+  previewLoading = false,
   onActivate,
   onReconnect,
   onPlayTrack,
@@ -47,9 +51,10 @@ export function SpotifyPlayerDeck({
   onSkipBy,
   onVolumeChange,
 }: SpotifyPlayerDeckProps) {
+  const isPreviewMode = playbackMode === 'preview';
   const masked = Boolean(track?.masked);
   const coverUrl = safeSpotifyImageUrl(track?.album_image_url);
-  const alert = getDeckAlertMessage({ sdkStatus, sdkMessage, playbackError });
+  const alert = getDeckAlertMessage({ sdkStatus, sdkMessage, playbackError, playbackMode });
   const showAlertBanner = Boolean(alert && (track || alert.tone !== 'info'));
 
   return (
@@ -78,9 +83,11 @@ export function SpotifyPlayerDeck({
                 <>
                   <p className="font-semibold text-[#F5F7F5]">No track linked to this round</p>
                   <p className="text-sm text-[#8B9690]">
-                    {sdkStatus === 'ready'
-                      ? 'Spotify Web Player standing by'
-                      : sdkMessage || 'Attach tracks in Quiz Studio to spin audio live'}
+                    {isPreviewMode
+                      ? '30s Preview player standing by — attach tracks in Quiz Studio to spin audio live'
+                      : sdkStatus === 'ready'
+                        ? 'Spotify Web Player standing by'
+                        : sdkMessage || 'Attach tracks in Quiz Studio to spin audio live'}
                   </p>
                 </>
               ) : masked ? (
@@ -105,7 +112,49 @@ export function SpotifyPlayerDeck({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {sdkStatus === 'ready' && track && (
+            {isPreviewMode && (
+              <span className="rounded-full border border-[#1ED760]/35 bg-[#1ED760]/10 px-2.5 py-1 text-xs font-semibold text-[#1ED760]">
+                {previewLoading ? 'Loading 30s Preview...' : '30s Preview'}
+              </span>
+            )}
+
+            {isPreviewMode && track && (
+              <>
+                <button
+                  type="button"
+                  onClick={onTogglePlay}
+                  disabled={previewLoading}
+                  aria-label={isPaused ? 'Play 30s preview' : 'Pause 30s preview'}
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#1ED760] text-[#071A0D] hover:bg-[#19C255] disabled:opacity-50"
+                >
+                  {isPaused ? <Play className="h-5 w-5" /> : <Pause className="h-5 w-5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPlayTrack(track.uri, 0)}
+                  disabled={previewLoading}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#3D474F] bg-[#1D2226] px-3 py-2 text-sm font-semibold text-[#F5F7F5] hover:border-[#1ED760] disabled:opacity-50"
+                >
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                  Replay
+                </button>
+                <div className="hidden items-center gap-2 sm:flex">
+                  <Volume2 className="h-4 w-4 text-[#B3BDB8]" aria-hidden="true" />
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={volume}
+                    onChange={(e) => onVolumeChange(Number(e.target.value))}
+                    aria-label="Preview audio volume"
+                    className="w-24 accent-[#1ED760]"
+                  />
+                </div>
+              </>
+            )}
+
+            {!isPreviewMode && sdkStatus === 'ready' && track && (
               <>
                 <button
                   type="button"
@@ -151,7 +200,7 @@ export function SpotifyPlayerDeck({
               </>
             )}
 
-            {sdkStatus !== 'ready' && (
+            {!isPreviewMode && sdkStatus !== 'ready' && (
               <button
                 type="button"
                 onClick={onActivate}

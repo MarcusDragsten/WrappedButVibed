@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from wrapped_quiz.application.game_service import GameManager
 from wrapped_quiz.application.quiz_service import QuizService
+from wrapped_quiz.infrastructure.audio_preview import AudioPreviewResolver
 from wrapped_quiz.infrastructure.config import Settings
 from wrapped_quiz.infrastructure.db import Database, HostSessionORM
 from wrapped_quiz.infrastructure.repositories import (
@@ -42,6 +43,10 @@ def get_cipher(request: Request) -> TokenCipher:
 
 def get_spotify_client(request: Request) -> SpotifyClient:
     return request.app.state.spotify
+
+
+def get_audio_preview_resolver(request: Request) -> AudioPreviewResolver:
+    return request.app.state.audio_preview
 
 
 def get_game_manager(request: Request) -> GameManager:
@@ -143,3 +148,17 @@ async def require_host(
             detail="Host authentication required.",
         )
     return host
+
+
+async def resolve_catalog_access_token(
+    host: HostPrincipal,
+    spotify: SpotifyClient,
+) -> str | None:
+    if host.spotify_access_token:
+        return host.spotify_access_token
+    if not spotify.has_client_credentials:
+        return None
+    try:
+        return await spotify.get_app_access_token()
+    except SpotifyAPIError:
+        return None

@@ -16,6 +16,7 @@ from wrapped_quiz.presentation.deps import (
     get_quiz_service,
     get_spotify_client,
     require_host,
+    resolve_catalog_access_token,
 )
 from wrapped_quiz.presentation.schemas import TrackRefSchema
 from wrapped_quiz.presentation.team_wrapped_schemas import (
@@ -138,11 +139,9 @@ async def resolve_team_mixtape(
     spotify: SpotifyClient = Depends(get_spotify_client),
 ) -> ResolveMixtapeResponseSchema:
     try:
-        has_token = bool(host.spotify_access_token)
+        access_token = await resolve_catalog_access_token(host, spotify)
         track_searcher: TrackSearcher | None = None
-        if host.spotify_access_token:
-            access_token = host.spotify_access_token
-
+        if access_token:
             async def _search_tracks(query: str) -> list[TrackRef]:
                 return await spotify.search_tracks(access_token, query, limit=5)
 
@@ -155,7 +154,7 @@ async def resolve_team_mixtape(
             submission_ids=body.submission_ids if body else None,
         )
         return ResolveMixtapeResponseSchema(
-            spotify_connected=has_token,
+            spotify_connected=bool(access_token),
             rate_limited=rate_limited,
             items=[
                 ResolvedMixtapeItemSchema(

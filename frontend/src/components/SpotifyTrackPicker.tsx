@@ -2,10 +2,11 @@ import { FormEvent, useEffect, useState } from 'react';
 import { Music, Search, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { SpotifyPlaylist, TrackRef } from '../types/models';
-import { clampCueSeconds, CUE_OFFSET_PRESETS_SEC } from '../utils/spotifyPlayback';
+import { clampCueSeconds, CUE_OFFSET_PRESETS_SEC, safeSpotifyImageUrl } from '../utils/spotifyPlayback';
 
 interface SpotifyTrackPickerProps {
   spotifyConnected: boolean;
+  spotifyCatalogAvailable?: boolean;
   initialTrack?: TrackRef | null;
   initialQuery?: string;
   onSelect: (track: TrackRef) => void;
@@ -14,13 +15,15 @@ interface SpotifyTrackPickerProps {
 
 export function SpotifyTrackPicker({
   spotifyConnected,
+  spotifyCatalogAvailable,
   initialTrack,
   initialQuery = '',
   onSelect,
   onClose,
 }: SpotifyTrackPickerProps) {
+  const canSearchCatalog = spotifyCatalogAvailable ?? spotifyConnected;
   const [tab, setTab] = useState<'search' | 'playlists' | 'manual'>(
-    spotifyConnected ? 'search' : 'manual'
+    canSearchCatalog ? 'search' : 'manual'
   );
   const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<TrackRef[]>([]);
@@ -120,31 +123,31 @@ export function SpotifyTrackPicker({
 
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex gap-2">
+            {canSearchCatalog && (
+              <button
+                type="button"
+                onClick={() => setTab('search')}
+                className={`rounded-lg px-4 py-2 text-sm font-semibold ${
+                  tab === 'search'
+                    ? 'bg-[#1ED760] text-[#071A0D]'
+                    : 'bg-[#1D2226] text-[#B3BDB8] hover:text-[#F5F7F5]'
+                }`}
+              >
+                Search Spotify
+              </button>
+            )}
             {spotifyConnected && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setTab('search')}
-                  className={`rounded-lg px-4 py-2 text-sm font-semibold ${
-                    tab === 'search'
-                      ? 'bg-[#1ED760] text-[#071A0D]'
-                      : 'bg-[#1D2226] text-[#B3BDB8] hover:text-[#F5F7F5]'
-                  }`}
-                >
-                  Search Spotify
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTab('playlists')}
-                  className={`rounded-lg px-4 py-2 text-sm font-semibold ${
-                    tab === 'playlists'
-                      ? 'bg-[#1ED760] text-[#071A0D]'
-                      : 'bg-[#1D2226] text-[#B3BDB8] hover:text-[#F5F7F5]'
-                  }`}
-                >
-                  My Playlists
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => setTab('playlists')}
+                className={`rounded-lg px-4 py-2 text-sm font-semibold ${
+                  tab === 'playlists'
+                    ? 'bg-[#1ED760] text-[#071A0D]'
+                    : 'bg-[#1D2226] text-[#B3BDB8] hover:text-[#F5F7F5]'
+                }`}
+              >
+                My Playlists
+              </button>
             )}
             <button
               type="button"
@@ -215,15 +218,17 @@ export function SpotifyTrackPicker({
                 </button>
               </form>
               <div className="divide-y divide-[#2A3137]">
-                {results.map((t) => (
+                {results.map((t) => {
+                  const thumbUrl = safeSpotifyImageUrl(t.album_image_url);
+                  return (
                   <button
                     key={t.uri}
                     type="button"
                     onClick={() => pickTrack(t)}
                     className="flex w-full items-center gap-3 py-3 text-left hover:bg-[#1D2226] px-2 rounded-lg"
                   >
-                    {t.album_image_url ? (
-                      <img src={t.album_image_url} alt="" className="h-10 w-10 rounded object-cover" />
+                    {thumbUrl ? (
+                      <img src={thumbUrl} alt="" className="h-10 w-10 rounded object-cover" />
                     ) : (
                       <div className="flex h-10 w-10 items-center justify-center rounded bg-[#1D2226]">
                         <Music className="h-4 w-4 text-[#8B9690]" />
@@ -235,7 +240,8 @@ export function SpotifyTrackPicker({
                     </div>
                     <span className="text-sm font-semibold text-[#1ED760]">Attach</span>
                   </button>
-                ))}
+                  );
+                })}
               </div>
             </>
           )}

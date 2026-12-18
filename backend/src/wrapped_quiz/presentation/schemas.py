@@ -369,6 +369,17 @@ class DevLoginSchema(BaseModel):
     display_name: str = Field(default="Local Host", min_length=1, max_length=60)
 
 
+class HostRegisterSchema(BaseModel):
+    username: str = Field(min_length=3, max_length=40)
+    password: str = Field(min_length=8, max_length=128)
+    display_name: str = Field(default="", max_length=60)
+
+
+class HostLoginSchema(BaseModel):
+    username: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=1, max_length=128)
+
+
 class CreateGameSchema(BaseModel):
     quiz_id: str
 

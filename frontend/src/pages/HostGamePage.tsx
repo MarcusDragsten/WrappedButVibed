@@ -1,13 +1,15 @@
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowRight, Crown, Disc3, Sparkles, Trophy, Users, Volume2, VolumeX, WifiOff } from 'lucide-react';
-import { wsUrl } from '../api/client';
+import { api, wsUrl } from '../api/client';
 import { AnswerShape, PAD_THEMES } from '../components/AnswerShape';
 import { MysteryProfileCard } from '../components/MysteryProfileCard';
 import { QrCodeBox } from '../components/QrCodeBox';
 import { SpotifyPlayerDeck } from '../components/SpotifyPlayerDeck';
+import { usePreviewAudioPlayer } from '../hooks/usePreviewAudioPlayer';
 import { useSpotifyPlayer } from '../hooks/useSpotifyPlayer';
 import { CATEGORY_LABELS, type LiveGameState, type LiveTrackPayload } from '../types/models';
+import { safePreviewAudioUrl } from '../utils/spotifyPlayback';
 import {
   COUNTDOWN_SFX_MUTED_KEY,
   getActiveTimerCue,
@@ -41,6 +43,9 @@ export function HostGamePage() {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [startCountdown, setStartCountdown] = useState<number | null>(null);
   const [lastActiveTrack, setLastActiveTrack] = useState<LiveTrackPayload | null>(null);
+  const [spotifyConnected, setSpotifyConnected] = useState<boolean | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewStatusError, setPreviewStatusError] = useState('');
   const [sfxMuted, setSfxMuted] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(COUNTDOWN_SFX_MUTED_KEY) === 'true';
@@ -52,6 +57,10 @@ export function HostGamePage() {
   const reconnectNowRef = useRef<(() => void) | null>(null);
   const lastPlayedRef = useRef<string>('');
   const pausedIntroKeyRef = useRef<string>('');
+  const previewUrlsRef = useRef<Map<string, string | null>>(new Map());
+  const lastPreviewPlayedRef = useRef<string>('');
+  const lastPreviewStoppedRef = useRef<string>('');
+  const lastActiveQuestionIdRef = useRef<string | null>(null);
   const pendingStartRef = useRef<boolean>(false);
   const lastIntroSfxKeyRef = useRef<string>('');
   const lastTimerSfxRef = useRef<{ questionId: string; second: number | null }>({
@@ -68,6 +77,37 @@ export function HostGamePage() {
     pause: spotifyPause,
     unlockAudio: spotifyUnlockAudio,
   } = spotify;
+
+  const previewPlayer = usePreviewAudioPlayer();
+  const {
+    unlockAudio: previewUnlockAudio,
+    playUrl: previewPlayUrl,
+    togglePlay: previewTogglePlay,
+    replay: previewReplay,
+    pause: previewPause,
+    stop: previewStop,
+    setVolume: previewSetVolume,
+  } = previewPlayer;
+  const usePreviewMode = spotifyConnected === false;
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getAuthMe()
+      .then((me) => {
+        if (active) {
+          setSpotifyConnected(Boolean(me.host?.spotify_connected));
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setSpotifyConnected(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const resetStartCountdown = useCallback(() => {
     pendingStartRef.current = false;
@@ -261,6 +301,7 @@ export function HostGamePage() {
     if (!state || state.phase === 'PODIUM') return;
     // Unlock audio synchronously inside the host's click/key gesture before the 3-2-1 countdown.
     spotifyUnlockAudio();
+    previewUnlockAudio();
     unlockCountdownAudio();
     if (state.phase === 'QUESTION_INTRO') {
       if (isIntroAdvanceBlocked(state.phase, startCountdown, pendingStartRef.current)) return;
@@ -272,7 +313,14 @@ export function HostGamePage() {
       return;
     }
     sendAdvance();
-  }, [state, startCountdown, sendAdvance, resetStartCountdown, spotifyUnlockAudio]);
+  }, [
+    state,
+    startCountdown,
+    sendAdvance,
+    resetStartCountdown,
+    spotifyUnlockAudio,
+    previewUnlockAudio,
+  ]);
 
   const handleToggleSfx = useCallback(
     (e: MouseEvent<HTMLButtonElement>) => {
@@ -386,13 +434,33 @@ export function HostGamePage() {
     if (!state) return;
     if (state.phase === 'LOBBY' || state.phase === 'QUESTION_INTRO') {
       setLastActiveTrack(null);
+      lastActiveQuestionIdRef.current = null;
     } else if (state.question?.track) {
       setLastActiveTrack(state.question.track);
+      lastActiveQuestionIdRef.current = state.question.id;
     }
   }, [state]);
 
+  const fetchQuestionPreview = useCallback(
+    async (questionId: string): Promise<string | null> => {
+      if (previewUrlsRef.current.has(questionId)) {
+        return previewUrlsRef.current.get(questionId) ?? null;
+      }
+      try {
+        const res = await api.getGameQuestionPreview(cleanPin, questionId);
+        const safeUrl = safePreviewAudioUrl(res.preview_url);
+        previewUrlsRef.current.set(questionId, safeUrl);
+        return safeUrl;
+      } catch {
+        return null;
+      }
+    },
+    [cleanPin]
+  );
+
   // Auto-cue linked Spotify track when a question goes live; pause cleanly on the next intro
   useEffect(() => {
+    if (usePreviewMode) return;
     if (spotifyStatus !== 'ready' || !spotifyDeviceId) {
       // Allow a fresh auto-play attempt if the host activates or reconnects mid-round.
       lastPlayedRef.current = '';
@@ -413,6 +481,7 @@ export function HostGamePage() {
       }
     }
   }, [
+    usePreviewMode,
     state?.phase,
     state?.question,
     state?.question_index,
@@ -420,6 +489,72 @@ export function HostGamePage() {
     spotifyDeviceId,
     spotifyPlayTrack,
     spotifyPause,
+  ]);
+
+  // Zero-login 30s audio preview lifecycle for non-Spotify hosts:
+  // prefetch during QUESTION_INTRO, auto-play on QUESTION_ACTIVE, pause cleanly on reveal/next round
+  useEffect(() => {
+    if (!usePreviewMode || !state) return;
+    const q = state.question;
+
+    if (state.phase === 'LOBBY') {
+      lastPreviewPlayedRef.current = '';
+      lastPreviewStoppedRef.current = '';
+      setPreviewStatusError('');
+      setPreviewLoading(false);
+      previewStop();
+      return;
+    }
+
+    if (state.phase === 'QUESTION_INTRO') {
+      const introKey = `intro:${q ? q.id : String(state.question_index)}`;
+      if (lastPreviewStoppedRef.current !== introKey) {
+        lastPreviewStoppedRef.current = introKey;
+        setPreviewStatusError('');
+        previewStop();
+      }
+      if (q?.track) {
+        void fetchQuestionPreview(q.id);
+      }
+      return;
+    }
+
+    if (state.phase === 'QUESTION_ACTIVE' && q?.track) {
+      const playKey = `active:${q.id}`;
+      if (lastPreviewPlayedRef.current === playKey) return;
+      lastPreviewPlayedRef.current = playKey;
+      let cancelled = false;
+      setPreviewStatusError('');
+      setPreviewLoading(true);
+      void (async () => {
+        const url = await fetchQuestionPreview(q.id);
+        if (cancelled) return;
+        setPreviewLoading(false);
+        if (!url) {
+          setPreviewStatusError('No 30s preview found for this track — use Open in Spotify.');
+          return;
+        }
+        await previewPlayUrl(url);
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (state.phase === 'QUESTION_REVEAL') {
+      const revealKey = `reveal:${q ? q.id : String(state.question_index)}`;
+      if (lastPreviewStoppedRef.current !== revealKey) {
+        lastPreviewStoppedRef.current = revealKey;
+        previewPause();
+      }
+    }
+  }, [
+    usePreviewMode,
+    state,
+    fetchQuestionPreview,
+    previewPlayUrl,
+    previewPause,
+    previewStop,
   ]);
 
   const handleCueTrack = useCallback(
@@ -434,6 +569,53 @@ export function HostGamePage() {
     },
     [spotifyUnlockAudio, spotifyStatus, spotifyDeviceId, spotifyActivate, spotifyPlayTrack]
   );
+
+  const resolveDeckPreviewUrl = useCallback(async (): Promise<string | null> => {
+    const qId = state?.question?.id ?? lastActiveQuestionIdRef.current;
+    if (!qId) return null;
+    setPreviewStatusError('');
+    setPreviewLoading(true);
+    try {
+      const url = await fetchQuestionPreview(qId);
+      if (!url) {
+        setPreviewStatusError('No 30s preview found for this track — use Open in Spotify.');
+      }
+      return url;
+    } finally {
+      setPreviewLoading(false);
+    }
+  }, [state?.question?.id, fetchQuestionPreview]);
+
+  const handleReplayPreview = useCallback(async () => {
+    previewUnlockAudio();
+    const url = await resolveDeckPreviewUrl();
+    if (!url) return;
+    await previewReplay(url);
+  }, [previewUnlockAudio, resolveDeckPreviewUrl, previewReplay]);
+
+  const handleTogglePreview = useCallback(async () => {
+    previewUnlockAudio();
+    const qId = state?.question?.id ?? lastActiveQuestionIdRef.current;
+    if (!qId) return;
+    if (previewUrlsRef.current.has(qId)) {
+      const cached = previewUrlsRef.current.get(qId) ?? null;
+      if (!cached) {
+        setPreviewStatusError('No 30s preview found for this track — use Open in Spotify.');
+        return;
+      }
+      await previewTogglePlay(cached);
+      return;
+    }
+    const url = await resolveDeckPreviewUrl();
+    if (!url) return;
+    await previewPlayUrl(url);
+  }, [
+    previewUnlockAudio,
+    state?.question?.id,
+    previewTogglePlay,
+    resolveDeckPreviewUrl,
+    previewPlayUrl,
+  ]);
 
   const joinUrl = `${window.location.origin}/join/${cleanPin}`;
 
@@ -882,27 +1064,48 @@ export function HostGamePage() {
         )}
       </main>
 
-      <SpotifyPlayerDeck
-        track={deckTrack}
-        sdkStatus={spotify.status}
-        sdkMessage={spotify.statusMessage}
-        playbackError={spotify.playbackError}
-        isPaused={spotify.isPaused}
-        volume={spotify.volume}
-        onActivate={spotify.activate}
-        onReconnect={spotify.reconnect}
-        onPlayTrack={handleCueTrack}
-        onTogglePlay={() => {
-          spotify.unlockAudio();
-          if (deckTrack) {
-            void spotify.toggleOrPlayTrack(deckTrack.uri, deckTrack.start_ms);
-          } else {
-            void spotify.togglePlay();
-          }
-        }}
-        onSkipBy={spotify.skipBy}
-        onVolumeChange={spotify.setVolume}
-      />
+      {usePreviewMode ? (
+        <SpotifyPlayerDeck
+          track={deckTrack}
+          playbackMode="preview"
+          sdkStatus="idle"
+          sdkMessage=""
+          playbackError={previewStatusError || previewPlayer.error}
+          isPaused={previewPlayer.isPaused}
+          volume={previewPlayer.volume}
+          previewLoading={previewLoading || previewPlayer.loading}
+          onActivate={() => {}}
+          onPlayTrack={() => {
+            void handleReplayPreview();
+          }}
+          onTogglePlay={() => {
+            void handleTogglePreview();
+          }}
+          onVolumeChange={previewSetVolume}
+        />
+      ) : (
+        <SpotifyPlayerDeck
+          track={deckTrack}
+          sdkStatus={spotify.status}
+          sdkMessage={spotify.statusMessage}
+          playbackError={spotify.playbackError}
+          isPaused={spotify.isPaused}
+          volume={spotify.volume}
+          onActivate={spotify.activate}
+          onReconnect={spotify.reconnect}
+          onPlayTrack={handleCueTrack}
+          onTogglePlay={() => {
+            spotify.unlockAudio();
+            if (deckTrack) {
+              void spotify.toggleOrPlayTrack(deckTrack.uri, deckTrack.start_ms);
+            } else {
+              void spotify.togglePlay();
+            }
+          }}
+          onSkipBy={spotify.skipBy}
+          onVolumeChange={spotify.setVolume}
+        />
+      )}
     </div>
   );
 }

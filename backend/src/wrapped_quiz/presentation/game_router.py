@@ -7,9 +7,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSock
 
 from wrapped_quiz.application.game_service import GameManager
 from wrapped_quiz.application.quiz_service import ForbiddenError, NotFoundError, QuizService
+from wrapped_quiz.infrastructure.audio_preview import AudioPreviewResolver
 from wrapped_quiz.infrastructure.ws_hub import WebSocketHub
 from wrapped_quiz.presentation.deps import (
     HostPrincipal,
+    get_audio_preview_resolver,
     get_game_manager,
     get_quiz_service,
     get_ws_hub,
@@ -59,6 +61,32 @@ async def get_game_info(
         "phase": room.phase.value,
         "player_count": len(room.players),
     }
+
+
+@router.get("/api/games/{pin}/questions/{question_id}/preview")
+async def get_game_question_preview(
+    pin: str,
+    question_id: str,
+    host: HostPrincipal = Depends(require_host),
+    games: GameManager = Depends(get_game_manager),
+    previews: AudioPreviewResolver = Depends(get_audio_preview_resolver),
+) -> dict[str, str | None]:
+    room = games.get_room(pin)
+    if room is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game PIN not found.")
+    if room.quiz.host_id != host.host_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not own this game room.",
+        )
+    question = next((q for q in room.questions if q.id == question_id), None)
+    if question is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question not found.")
+    if question.track is None:
+        return {"preview_url": None}
+    # Never return track name, artist, or artwork so Spoiler Shield stays intact
+    preview_url = await previews.resolve_preview(question.track.name, question.track.artist)
+    return {"preview_url": preview_url}
 
 
 @router.post("/api/games/{pin}/join")

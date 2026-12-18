@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from wrapped_quiz.application.game_service import GameManager
+from wrapped_quiz.infrastructure.audio_preview import AudioPreviewResolver
 from wrapped_quiz.infrastructure.config import Settings, get_settings
 from wrapped_quiz.infrastructure.db import Database
 from wrapped_quiz.infrastructure.security import TokenCipher
@@ -26,6 +27,7 @@ from wrapped_quiz.presentation import (
 def create_app(
     settings: Settings | None = None,
     spotify_client: SpotifyClient | None = None,
+    audio_preview_resolver: AudioPreviewResolver | None = None,
 ) -> FastAPI:
     cfg = settings or get_settings()
 
@@ -35,6 +37,7 @@ def create_app(
         try:
             yield
         finally:
+            await app.state.audio_preview.aclose()
             await app.state.spotify.aclose()
             await app.state.db.dispose()
 
@@ -48,6 +51,7 @@ def create_app(
         redirect_uri=cfg.spotify_redirect_uri,
         client_secret=cfg.spotify_client_secret,
     )
+    app.state.audio_preview = audio_preview_resolver or AudioPreviewResolver()
     app.state.game_manager = GameManager()
     app.state.ws_hub = WebSocketHub()
 
