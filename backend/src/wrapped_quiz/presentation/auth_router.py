@@ -352,8 +352,6 @@ async def spotify_callback(
         return RedirectResponse(url=f"{dest_base}/host?auth_error=token_exchange_failed")
 
     spotify_id = str(profile.get("id", ""))
-    if settings.allowed_spotify_ids and spotify_id not in settings.allowed_spotify_ids:
-        return RedirectResponse(url=f"{dest_base}/host?auth_error=host_not_allowed")
 
     session_id = secrets.token_urlsafe(32)
     host_row = HostSessionORM(

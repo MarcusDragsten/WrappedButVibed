@@ -14,7 +14,6 @@ Spotify credentials are optional for local development (you can use `DEV_HOST_PA
    - Local: `http://127.0.0.1:8000/api/auth/spotify/callback`
    - Production: `https://<your-render-app>.onrender.com/api/auth/spotify/callback`
 4. Copy the **Client ID** (and **Client Secret** if configured) into `.env` (locally) or Render environment variables (in production).
-5. Optionally set `HOST_SPOTIFY_IDS` to a comma-separated list of Spotify user IDs allowed to sign in as a host.
 
 ## Environment Variables
 
@@ -29,7 +28,6 @@ Copy `.env.example` to `.env` for local runs. In production, Render injects thes
 | `SPOTIFY_CLIENT_ID` | Empty | Spotify App Client ID | Enables Spotify OAuth PKCE login and Web API features |
 | `SPOTIFY_CLIENT_SECRET` | Empty | Spotify App Client Secret | Optional confidential client secret sent on token exchange/refresh |
 | `SPOTIFY_REDIRECT_URI` | `http://127.0.0.1:8000/api/auth/spotify/callback` | `https://<app>.onrender.com/api/auth/spotify/callback` | Must match a Redirect URI in the Spotify Developer Dashboard |
-| `HOST_SPOTIFY_IDS` | Empty (any Spotify user) | Comma-separated user IDs | Restricts which Spotify accounts can log in as host |
 | `HOST_SIGNUP_CODE` | Empty (open signup) | Optional shared invite code | When set, new Host Account registrations must enter this invite code |
 | `DEV_HOST_PASSPHRASE` | `wrapped2026` | Empty `""` (disabled) | Local fallback passphrase login when Spotify OAuth is not configured |
 | `STATIC_DIR` | Auto-detected `frontend/dist` | `/app/frontend/dist` (in Docker) | Directory containing the built React SPA served by FastAPI |
@@ -52,7 +50,7 @@ WrappedButVibed runs as a single multi-stage Docker container (`Dockerfile`): st
    - `DATABASE_URL`
    - `PUBLIC_BASE_URL`
    - `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REDIRECT_URI`
-   - `HOST_SPOTIFY_IDS`
+   - `HOST_SIGNUP_CODE` (optional)
 3. After the service is created, open **Settings → Deploy Hook** in Render and copy the Deploy Hook URL.
 4. Register `https://<your-app>.onrender.com/api/auth/spotify/callback` in the Spotify Developer Dashboard.
 
