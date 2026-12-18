@@ -325,20 +325,6 @@ class QuizService:
             )
         return items, rate_limited
 
-    async def import_submissions(
-        self, quiz_id: str, host_id: str, items: list[WrappedSubmission]
-    ) -> list[WrappedSubmission]:
-        await self.get_quiz_for_host(quiz_id, host_id)
-        if not items:
-            raise ValueError("No valid rows found to import.")
-        now = datetime.now(UTC)
-        for item in items:
-            item.id = str(uuid.uuid4())
-            item.quiz_id = quiz_id
-            item.submitted_at = now
-            item.validate()
-        return await self._submissions.create_many(items)
-
     async def copy_submissions(
         self,
         target_quiz_id: str,
@@ -625,7 +611,6 @@ class QuizService:
         *,
         max_questions: int = 15,
         replace_existing: bool = True,
-        playlist_tracks: list[TrackRef] | None = None,
         seed: int | None = None,
         track_searcher: TrackSearcher | None = None,
         question_mix: QuestionMix = QuestionMix.ALL_MUSIC,
@@ -637,7 +622,6 @@ class QuizService:
             submissions=submissions,
             max_questions=max_questions,
             seed=seed,
-            playlist_tracks=playlist_tracks,
             question_mix=question_mix,
         )
         if track_searcher is not None:

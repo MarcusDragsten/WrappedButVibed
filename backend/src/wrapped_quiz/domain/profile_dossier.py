@@ -13,7 +13,6 @@ from wrapped_quiz.domain.entities import (
     Question,
     QuestionKind,
     RoundCategory,
-    TrackRef,
     WrappedSubmission,
 )
 
@@ -280,10 +279,7 @@ def build_mystery_profile_rounds(
     regular_questions: list[Question],
     regular_song_targets: dict[str, object],
     max_rounds: int,
-    tracks: list[TrackRef],
     rng: random.Random,
-    match_track_fn,
-    match_artist_fn,
     song_target_cls,
 ) -> tuple[list[Question], dict[str, object]]:
     """Build 2x Mystery Profile boss rounds with anti-spoiler filtering & shielded audio."""
@@ -297,14 +293,9 @@ def build_mystery_profile_rounds(
 
     used_song_norms: set[str] = set()
     used_artist_norms: set[str] = set()
-    used_uris: set[str] = set()
-    mystery_uris: set[str] = set()
 
     for q in regular_questions:
         if q.track is not None:
-            used_uris.add(q.track.uri)
-            if q.spoiler_shield or q.category == RoundCategory.TOP_SONG_MYSTERY:
-                mystery_uris.add(q.track.uri)
             if _norm(q.track.name):
                 used_song_norms.add(_norm(q.track.name))
             if _norm(q.track.artist):
@@ -357,7 +348,6 @@ def build_mystery_profile_rounds(
         qid = str(uuid.uuid4())
 
         # Choose a non-spoiling spoiler-shielded audio track for live playback
-        matched_track: TrackRef | None = None
         audio_choice = _pick_mystery_audio_target(
             sub,
             used_song_norms=used_song_norms,
@@ -367,23 +357,10 @@ def build_mystery_profile_rounds(
             audio_query, audio_kind = audio_choice
             if audio_kind == "song":
                 used_song_norms.add(_norm(audio_query))
-                if tracks:
-                    available = [t for t in tracks if t.uri not in used_uris]
-                    matched_track = match_track_fn(audio_query, available)
                 boss_targets[qid] = song_target_cls(query=audio_query, kind="song")
             else:
                 used_artist_norms.add(_norm(audio_query))
-                if tracks:
-                    matched_track = match_artist_fn(
-                        audio_query,
-                        tracks,
-                        exclude_uris=used_uris,
-                        mystery_uris=mystery_uris,
-                    )
                 boss_targets[qid] = song_target_cls(query=audio_query, kind="artist")
-            if matched_track is not None:
-                used_uris.add(matched_track.uri)
-                mystery_uris.add(matched_track.uri)
 
         already_revealed = revealed_stats.get(sub.nickname, set())
         minutes_badge = (
@@ -422,7 +399,6 @@ def build_mystery_profile_rounds(
                 correct_option_index=correct_idx,
                 reveal_detail=" · ".join(reveal_parts),
                 spoiler_shield=True,
-                track=matched_track,
                 subject_nickname=sub.nickname,
                 points_multiplier=2,
                 profile_dossier=dossier,

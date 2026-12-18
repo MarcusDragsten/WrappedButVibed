@@ -26,8 +26,6 @@ from wrapped_quiz.domain.profile_dossier import (
 from wrapped_quiz.domain.quiz_generator import (
     QuizGenerator,
     SongTarget,
-    _match_artist_track,
-    _match_track,
 )
 from wrapped_quiz.domain.scoring import ScoringEngine
 from wrapped_quiz.infrastructure.db import Database
@@ -328,10 +326,7 @@ def test_mystery_profile_anti_spoiler_excludes_earlier_revealed_stats() -> None:
         regular_questions=regular_questions,
         regular_song_targets={},
         max_rounds=2,
-        tracks=[],
         rng=random.Random(1),
-        match_track_fn=_match_track,
-        match_artist_fn=_match_artist_track,
         song_target_cls=SongTarget,
     )
 

@@ -10,14 +10,14 @@ Host a game from a laptop or TV with embedded Spotify playback while friends and
 
 | Step | What happens |
 |---|---|
-| **1. Collect** | Share a mobile intake link/QR, import a `.csv`/`.xlsx` form export, or copy submissions from an existing quiz. |
+| **1. Collect** | Share a mobile intake link/QR or copy submissions from an existing quiz. |
 | **2. Curate** | Clean up typos and spelling variants with **Data Check**, auto-generate a balanced quiz, link Spotify tracks, and tune timers or scoring. |
 | **3. Play live** | Put the Big Screen on a TV or projector with **Spoiler Shield** audio playback while players answer from their phones. |
 | **4. Share** | Review group listening stats in **Team Wrapped**, toggle a public share link, or export the group's #1 songs to a Spotify playlist. |
 
 ## Highlights
 
-- **Private, flexible intake** — Shareable `/submit/:token` form with Open/Close toggle and one-click **Purge Data**, CSV/Excel column-mapping importer, and cross-quiz submission copying. Stats stay in your database, never in Git.
+- **Private, flexible intake** — Shareable `/submit/:token` form with Open/Close toggle, one-click **Purge Data**, and cross-quiz submission copying. Stats stay in your database, never in Git.
 - **Data Check** — Surfaces fuzzy spelling variants, formatting hints, and cross-language matches across submissions so you can unify them before generating questions.
 - **6-category Quiz Studio** — Generates multiple-choice and closest-guess numeric rounds (Mystery Song & Intro Track, Top Artist Trading Card, Minutes & Listening Age, 2026 Vibe Cards, Group Superlatives & Genres, plus finale **Mystery Profile Boss Rounds** with 3-stage progressive clues).
 - **Big Screen broadcast** — Embedded Spotify Web Playback SDK with **Spoiler Shield** track masking, chorus start offsets, synthesized Web Audio countdown & timer SFX, and an Open in Spotify fallback.
@@ -54,7 +54,7 @@ npm install
 npm run dev
 ```
 
-Open **`http://127.0.0.1:5173`** in your browser. For Spotify playback, playlists, or production hosting, see [`docs/deployment.md`](docs/deployment.md).
+Open **`http://127.0.0.1:5173`** in your browser. For Spotify playback, Team Wrapped playlist export, or production hosting, see [`docs/deployment.md`](docs/deployment.md).
 
 ---
 

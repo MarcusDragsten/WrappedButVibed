@@ -4,7 +4,7 @@ Configuration guide for Spotify OAuth, environment variables, and free-tier prod
 
 ## Spotify Developer Dashboard Setup
 
-Spotify credentials are optional for local development (you can use `DEV_HOST_PASSPHRASE` instead), but required for playlist import, track search, Team Wrapped playlist export, and embedded Big Screen playback (embedded playback requires a **Spotify Premium** host account).
+Spotify credentials are optional for local development (you can use `DEV_HOST_PASSPHRASE` instead), but required for track search, Team Wrapped playlist export, and embedded Big Screen playback (embedded playback requires a **Spotify Premium** host account).
 
 > **Important:** Spotify rejects `localhost` as a redirect URI. Always use `127.0.0.1` for local development.
 

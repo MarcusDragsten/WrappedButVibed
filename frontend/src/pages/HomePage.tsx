@@ -109,8 +109,8 @@ export function HomePage() {
             <div className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 space-y-4">
               <h2 className="text-xl font-bold">Hosting this year&apos;s quiz?</h2>
               <p className="text-sm text-[#B3BDB8]">
-                Build a quiz from a shareable Wrapped 2026 form or import a Microsoft Forms CSV/Excel
-                sheet, link your Spotify playlists, and present live.
+                Build a quiz from a shareable Wrapped 2026 form, auto-match tracks on Spotify, and
+                present live.
               </p>
               <Link
                 to="/host"

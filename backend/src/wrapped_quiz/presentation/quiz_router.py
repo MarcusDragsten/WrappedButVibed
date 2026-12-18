@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import json
-
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from wrapped_quiz.application.game_service import GameManager
 from wrapped_quiz.application.quiz_service import (
@@ -12,11 +10,7 @@ from wrapped_quiz.application.quiz_service import (
     TrackSearcher,
 )
 from wrapped_quiz.domain.entities import SOUND_STATUS_CHOICES, TrackRef
-from wrapped_quiz.infrastructure.spotify import SpotifyAPIError, SpotifyClient
-from wrapped_quiz.infrastructure.tabular_import import (
-    parse_tabular_submissions,
-    preview_tabular_file,
-)
+from wrapped_quiz.infrastructure.spotify import SpotifyClient
 from wrapped_quiz.presentation.deps import (
     HostPrincipal,
     get_game_manager,
@@ -30,8 +24,6 @@ from wrapped_quiz.presentation.schemas import (
     CopySubmissionsRequestSchema,
     CopySubmissionsResponseSchema,
     GenerateQuestionsSchema,
-    ImportCommitResponse,
-    ImportPreviewResponse,
     QuestionInputSchema,
     QuestionResponseSchema,
     QuizCreateSchema,
@@ -45,8 +37,6 @@ from wrapped_quiz.presentation.schemas import (
     UnifySubmissionsRequestSchema,
     UnifySubmissionsResponseSchema,
 )
-
-MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB ceiling for CSV/XLSX imports
 
 router = APIRouter(tags=["quizzes"])
 
@@ -298,61 +288,6 @@ async def delete_submission(
         raise _handle_domain_error(exc) from exc
 
 
-@router.post("/api/quizzes/{quiz_id}/import/preview", response_model=ImportPreviewResponse)
-async def import_preview(
-    quiz_id: str,
-    file: UploadFile = File(...),
-    host: HostPrincipal = Depends(require_host),
-    service: QuizService = Depends(get_quiz_service),
-) -> ImportPreviewResponse:
-    try:
-        await service.get_quiz_for_host(quiz_id, host.host_id)
-        data = await file.read()
-        if len(data) > MAX_UPLOAD_BYTES:
-            raise ValueError("File exceeds 5 MB limit.")
-        preview = preview_tabular_file(file.filename or "upload.csv", data)
-        return ImportPreviewResponse(
-            headers=preview.headers,
-            sample_rows=preview.sample_rows,
-            total_rows=preview.total_rows,
-            suggested_mapping=preview.suggested_mapping,
-        )
-    except Exception as exc:
-        raise _handle_domain_error(exc) from exc
-
-
-@router.post("/api/quizzes/{quiz_id}/import/commit", response_model=ImportCommitResponse)
-async def import_commit(
-    quiz_id: str,
-    file: UploadFile = File(...),
-    mapping: str = Form(...),
-    host: HostPrincipal = Depends(require_host),
-    service: QuizService = Depends(get_quiz_service),
-) -> ImportCommitResponse:
-    try:
-        await service.get_quiz_for_host(quiz_id, host.host_id)
-        data = await file.read()
-        if len(data) > MAX_UPLOAD_BYTES:
-            raise ValueError("File exceeds 5 MB limit.")
-        try:
-            col_mapping = json.loads(mapping)
-            if not isinstance(col_mapping, dict):
-                raise ValueError("mapping must be a JSON object.")
-        except json.JSONDecodeError as exc:
-            raise ValueError("Invalid JSON in column mapping.") from exc
-
-        result = parse_tabular_submissions(
-            file.filename or "upload.csv", data, col_mapping, quiz_id
-        )
-        imported = 0
-        if result.submissions:
-            saved = await service.import_submissions(quiz_id, host.host_id, result.submissions)
-            imported = len(saved)
-        return ImportCommitResponse(imported_count=imported, row_errors=result.row_errors)
-    except Exception as exc:
-        raise _handle_domain_error(exc) from exc
-
-
 # --- Questions & Generator ---
 
 
@@ -381,17 +316,6 @@ async def generate_questions(
     spotify: SpotifyClient = Depends(get_spotify_client),
 ) -> list[QuestionResponseSchema]:
     try:
-        playlist_tracks: list[TrackRef] | None = None
-        if body.playlist_id:
-            if not host.spotify_access_token:
-                raise ValueError("Connect Spotify first to match playlist tracks.")
-            try:
-                playlist_tracks = await spotify.get_playlist_items(
-                    host.spotify_access_token, body.playlist_id
-                )
-            except SpotifyAPIError as exc:
-                raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-
         track_searcher: TrackSearcher | None = None
         if body.auto_search_spotify:
             access_token = await resolve_catalog_access_token(host, spotify)
@@ -406,7 +330,6 @@ async def generate_questions(
             host.host_id,
             max_questions=body.max_questions,
             replace_existing=body.replace_existing,
-            playlist_tracks=playlist_tracks,
             seed=body.seed,
             track_searcher=track_searcher,
             question_mix=body.question_mix,
