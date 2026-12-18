@@ -107,3 +107,21 @@ test('IntakePage splits Intro Song and Audio Twin Gift Song into title and artis
   assert.match(intakeSrc, /preview\.intro_track/);
   assert.match(intakeSrc, /preview\.audio_twin_gift_song/);
 });
+
+test('IntakePage clearly states Spotify is optional and uses inclusive copy', () => {
+  assert.match(intakeSrc, /aria-label="No Spotify required"/);
+  assert.match(intakeSrc, /No Spotify\? You can still play!/);
+  assert.match(intakeSrc, /Apple Music Replay, YouTube Music\s+Recap, Tidal/);
+  assert.match(intakeSrc, /Only Nickname is required/);
+  assert.match(intakeSrc, /fill out all the fields you have info for/i);
+  assert.match(
+    intakeSrc,
+    /Please fill in at least one music stat \(such as a song, artist, or genre\) before submitting\./,
+  );
+  assert.match(intakeSrc, /Your 2026 music stats are saved for/);
+  assert.ok(
+    !intakeSrc.includes('Please fill in at least one Spotify Wrapped 2026 stat'),
+    'Validation error should not imply Spotify is required',
+  );
+});
+

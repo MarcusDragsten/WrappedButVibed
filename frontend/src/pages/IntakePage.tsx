@@ -1,6 +1,6 @@
 import { FormEvent, KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { CheckCircle2, ChevronDown, Disc3, HelpCircle, Loader2 } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Disc3, HelpCircle, Loader2, Music } from 'lucide-react';
 import { api } from '../api/client';
 import {
   formatAlbumEntry,
@@ -243,7 +243,9 @@ export function IntakePage() {
       return;
     }
     if (!hasAnyStat(payload)) {
-      setSubmitError('Please fill in at least one Spotify Wrapped 2026 stat before submitting.');
+      setSubmitError(
+        'Please fill in at least one music stat (such as a song, artist, or genre) before submitting.'
+      );
       return;
     }
     setSubmitError('');
@@ -291,7 +293,7 @@ export function IntakePage() {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#0B0D0E] px-6 text-center space-y-3 text-[#B3BDB8]">
         <Loader2 className="h-7 w-7 animate-spin text-[#1ED760]" aria-hidden="true" />
-        <p>Loading Wrapped 2026 intake form...</p>
+        <p>Loading 2026 music intake form...</p>
         {wakingUp && (
           <p role="status" className="max-w-md text-sm text-[#1ED760]">
             {WAKEUP_NOTICE_TEXT}
@@ -328,8 +330,8 @@ export function IntakePage() {
         <CheckCircle2 className="h-14 w-14 text-[#1ED760]" aria-hidden="true" />
         <h1 className="text-3xl font-bold">Locked in, {submittedName}!</h1>
         <p className="max-w-md text-[#B3BDB8]">
-          Your Spotify Wrapped 2026 stats are saved for <strong>{quizTitle}</strong>. Your host will
-          share the 6-letter room PIN when it&apos;s game time.
+          Your 2026 music stats are saved for <strong>{quizTitle}</strong>. Your host will share
+          the 6-letter room PIN when it&apos;s game time.
         </p>
         <Link
           to="/join"
@@ -347,12 +349,12 @@ export function IntakePage() {
         <header className="space-y-2 border-b border-[#2A3137] pb-6">
           <div className="flex items-center gap-2 text-[#1ED760]">
             <Disc3 className="h-5 w-5" aria-hidden="true" />
-            <span className="text-sm font-semibold">WrappedButVibed · Wrapped 2026 Intake</span>
+            <span className="text-sm font-semibold">WrappedButVibed · 2026 Music Intake</span>
           </div>
           <h1 className="text-3xl font-extrabold">{quizTitle}</h1>
           <p className="text-sm text-[#B3BDB8]">
-            Sections follow the exact Spotify Wrapped 2026 story order so you can tap through once
-            from start to finish. Skip any card you didn&apos;t get — only your nickname is stored.
+            Sections follow Spotify Wrapped 2026 story order so Spotify users can tap straight
+            through. Only your nickname is stored.
           </p>
         </header>
 
@@ -360,11 +362,40 @@ export function IntakePage() {
           <div className="rounded-xl border border-[#2A3137] bg-[#14171A] p-6">
             <h2 className="text-xl font-bold">Submissions are closed</h2>
             <p className="mt-2 text-sm text-[#B3BDB8]">
-              The host has closed new Wrapped entries for this quiz.
+              The host has closed new entries for this quiz.
             </p>
           </div>
         ) : (
-          <form onSubmit={handleRequestConfirm} onKeyDown={handleFormKeyDown} className="space-y-6">
+          <div className="space-y-6">
+            <aside
+              aria-label="No Spotify required"
+              className="flex items-start gap-3.5 rounded-xl border border-[#1ED760]/35 bg-[#14171A] p-5"
+            >
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#1ED760]/30 bg-[#1ED760]/10 text-[#1ED760]">
+                <Music className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div className="space-y-1.5 text-sm">
+                <p className="font-bold text-[#F5F7F5]">No Spotify? You can still play!</p>
+                <p className="text-[#B3BDB8]">
+                  You don&apos;t need Spotify to join — use Apple Music Replay, YouTube Music
+                  Recap, Tidal, another service, or just enter your favorite songs, artists, and
+                  albums from memory.
+                </p>
+                <p className="text-[#B3BDB8]">
+                  <strong className="font-semibold text-[#F5F7F5]">
+                    Only Nickname is required
+                  </strong>{' '}
+                  — fill out all the fields you have info for and skip any cards that don&apos;t
+                  apply to you.
+                </p>
+              </div>
+            </aside>
+
+            <form
+              onSubmit={handleRequestConfirm}
+              onKeyDown={handleFormKeyDown}
+              className="space-y-6"
+            >
             <StorySection title="Your Name">
               <div>
                 <label htmlFor="in-nick" className={labelCls}>
@@ -866,7 +897,7 @@ export function IntakePage() {
 
             <StorySection
               title="Bonus / Optional Cards"
-              hint="Not everyone gets these cards in Wrapped — skip either if it didn't appear."
+              hint="Not everyone gets these cards — skip anything that doesn't apply to you."
             >
               <div className="space-y-4">
                 <div>
@@ -893,8 +924,8 @@ export function IntakePage() {
                     className={inputCls}
                   />
                   <p className="mt-1 text-xs text-[#8B9690]">
-                    Only appears if you listened to audiobooks on Spotify — leave blank if you
-                    didn&apos;t get this card.
+                    Only appears for Spotify audiobook listeners — leave blank if you didn&apos;t
+                    get this card or don&apos;t use Spotify.
                   </p>
                 </div>
               </div>
@@ -914,9 +945,10 @@ export function IntakePage() {
               disabled={submitting}
               className="w-full rounded-lg bg-[#1ED760] px-6 py-4 text-base font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-50"
             >
-              Submit My Wrapped 2026 Stats
+              Submit My 2026 Music Stats
             </button>
           </form>
+          </div>
         )}
 
         {confirmOpen &&
@@ -940,7 +972,7 @@ export function IntakePage() {
                 >
                   <div className="space-y-1.5">
                     <h2 id="confirm-submit-title" className="text-xl font-extrabold text-[#F5F7F5]">
-                      Ready to submit your Wrapped?
+                      Ready to submit your stats?
                     </h2>
                     <p className="text-sm text-[#B3BDB8]">
                       Double-check your entries before sending them to the host.
@@ -1072,7 +1104,7 @@ export function IntakePage() {
                         ? wakingUp
                           ? 'Waking up server...'
                           : 'Submitting...'
-                        : 'Yes, submit my Wrapped'}
+                        : 'Yes, submit my stats'}
                     </button>
                   </div>
                 </div>
@@ -1084,7 +1116,7 @@ export function IntakePage() {
           <Link to="/privacy" className="underline underline-offset-4 hover:text-[#F5F7F5]">
             Privacy Notice
           </Link>{' '}
-          — your Wrapped stats are stored privately for this quiz host only.
+          — your music stats are stored privately for this quiz host only.
         </footer>
       </div>
     </div>
