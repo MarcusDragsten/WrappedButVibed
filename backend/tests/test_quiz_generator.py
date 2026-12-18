@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import asyncio
+
+from wrapped_quiz.application.quiz_service import QuizService
 from wrapped_quiz.domain.entities import (
     QuestionKind,
     QuestionMix,
@@ -8,6 +11,13 @@ from wrapped_quiz.domain.entities import (
     WrappedSubmission,
 )
 from wrapped_quiz.domain.quiz_generator import QuizGenerator
+
+
+def _auto_match(qs, targets, catalog: list[TrackRef]) -> None:
+    async def _search(_query: str) -> list[TrackRef]:
+        return catalog
+
+    asyncio.run(QuizService(None, None, None)._auto_match_tracks(qs, targets, _search))  # type: ignore[arg-type]
 
 
 def _rich_submissions() -> list[WrappedSubmission]:
@@ -92,7 +102,7 @@ def test_spoiler_shield_masks_prompts_when_matched_and_falls_back_when_unmatched
             audio_twin_gift_song="Time - Pink Floyd",
         ),
     ]
-    playlist = [
+    catalog = [
         TrackRef(
             uri="spotify:track:m83-mc",
             name="Midnight City",
@@ -123,20 +133,19 @@ def test_spoiler_shield_masks_prompts_when_matched_and_falls_back_when_unmatched
         ),
     ]
 
-    matched_qs = QuizGenerator().generate(
+    matched_qs, matched_targets = QuizGenerator().generate_with_song_targets(
         "q1",
         subs,
         max_questions=20,
         seed=5,
-        playlist_tracks=playlist,
         question_mix=QuestionMix.ALL_MUSIC,
     )
+    _auto_match(matched_qs, matched_targets, catalog)
     unmatched_qs = QuizGenerator().generate(
         "q1",
         subs,
         max_questions=20,
         seed=5,
-        playlist_tracks=[],
         question_mix=QuestionMix.ALL_MUSIC,
     )
 
@@ -186,12 +195,6 @@ def test_spoiler_shield_masks_prompts_when_matched_and_falls_back_when_unmatched
 
 def test_no_stream_count_or_audio_twin_location_rounds() -> None:
     subs = _rich_submissions()
-    playlist = [
-        TrackRef(uri="spotify:track:mc", name="Midnight City", artist="M83"),
-        TrackRef(uri="spotify:track:br", name="Bohemian Rhapsody", artist="Queen"),
-        TrackRef(uri="spotify:track:es", name="Espresso", artist="Sabrina Carpenter"),
-        TrackRef(uri="spotify:track:tm", name="Take Me to Church", artist="Hozier"),
-    ]
 
     for mix in (QuestionMix.ALL_MUSIC, QuestionMix.MUSIC_HEAVY, QuestionMix.BALANCED):
         qs = QuizGenerator().generate(
@@ -199,7 +202,6 @@ def test_no_stream_count_or_audio_twin_location_rounds() -> None:
             subs,
             max_questions=40,
             seed=7,
-            playlist_tracks=playlist,
             question_mix=mix,
         )
         assert not any(
@@ -212,7 +214,6 @@ def test_no_stream_count_or_audio_twin_location_rounds() -> None:
         subs,
         max_questions=25,
         seed=7,
-        playlist_tracks=playlist,
         question_mix=QuestionMix.ALL_MUSIC,
     )
     top1_song_qs = [q for q in qs_music if q.prompt == "Whose #1 Song of 2026 is playing?"]
@@ -238,7 +239,7 @@ def test_shared_pair_rounds_for_songs_albums_and_artists_without_rank_showdown()
             "top_album": "I Barely Know Her (Deluxe) - sombr",
         }
     )
-    playlist = [
+    catalog = [
         TrackRef(uri="spotify:track:12to12", name="12 to 12", artist="sombr"),
         TrackRef(
             uri="spotify:track:sombr-alb",
@@ -255,9 +256,9 @@ def test_shared_pair_rounds_for_songs_albums_and_artists_without_rank_showdown()
         subs,
         max_questions=40,
         seed=9,
-        playlist_tracks=playlist,
         question_mix=QuestionMix.ALL_MUSIC,
     )
+    _auto_match(qs, targets, catalog)
 
     # Zero rank-showdown rounds
     assert not any("who ranked" in q.prompt.lower() for q in qs)
@@ -347,7 +348,7 @@ def test_background_soundtracks_assigned_without_spoiling_mystery_tracks() -> No
             sound_status="Classic Rocker",
         ),
     ]
-    playlist = [
+    catalog = [
         TrackRef(uri="spotify:track:m1", name="Mystery One", artist="BandA"),
         TrackRef(uri="spotify:track:m2", name="Mystery Two", artist="BandB"),
         TrackRef(uri="spotify:track:bg1", name="Alice Deep Cut", artist="IndieOne"),
@@ -359,9 +360,9 @@ def test_background_soundtracks_assigned_without_spoiling_mystery_tracks() -> No
         subs,
         max_questions=10,
         seed=4,
-        playlist_tracks=playlist,
         question_mix=QuestionMix.BALANCED,
     )
+    _auto_match(qs, targets, catalog)
 
     main_uris = {
         q.track.uri

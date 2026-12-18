@@ -1,5 +1,4 @@
 import {
-  ChangeEvent,
   FormEvent,
   Fragment,
   useCallback,
@@ -24,7 +23,6 @@ import {
   Disc3,
   ExternalLink,
   Info,
-  ListMusic,
   Music,
   Play,
   Plus,
@@ -34,7 +32,6 @@ import {
   Sparkles,
   Square,
   Trash2,
-  Upload,
   Users,
   X,
 } from 'lucide-react';
@@ -88,7 +85,6 @@ import {
   type AuthState,
   type CopySubmissionsResponse,
   type FuzzyCluster,
-  type ImportPreview,
   type Question,
   type QuestionKind,
   type QuestionMix,
@@ -96,35 +92,10 @@ import {
   type RoundCategory,
   type ScoringConfig,
   type SpotifyCheckItem,
-  type SpotifyPlaylist,
   type Submission,
   type SubmissionAuditReport,
   type TrackRef,
 } from '../types/models';
-
-const IMPORT_FIELDS: { key: string; label: string }[] = [
-  { key: 'nickname', label: 'Nickname (required)' },
-  { key: 'intro_track', label: 'Intro Track (Title - Artist)' },
-  { key: 'minutes_listened', label: 'Minutes Listened' },
-  { key: 'listening_age', label: 'Listening Age' },
-  { key: 'genres_count', label: 'Number of Genres Listened To' },
-  { key: 'top_genres', label: 'Top 5 Genres' },
-  { key: 'sound_status', label: 'Sound Status' },
-  { key: 'songs_count', label: 'Number of Songs Listened To' },
-  { key: 'top_songs', label: 'Top 5 Songs (Title - Artist)' },
-  { key: 'top_song_play_count', label: '#1 Song Play Count' },
-  { key: 'top_album', label: 'Top Album (Album - Artist)' },
-  { key: 'listening_place', label: 'Listening Place' },
-  { key: 'artists_count', label: 'Number of Artists Listened To' },
-  { key: 'top_artists', label: 'Top 5 Artists' },
-  { key: 'top_artist_rank_pct', label: 'Top Artist Listener %' },
-  { key: 'top_artist_global_fan_rank', label: 'Top Artist Global Fan #' },
-  { key: 'listening_power', label: 'Listening Power (1-1000)' },
-  { key: 'audio_twin_location', label: 'Audio Twin Location' },
-  { key: 'audio_twin_gift_song', label: 'Audio Twin Gift Song (Title - Artist)' },
-  { key: 'top_podcast', label: 'Top Podcast' },
-  { key: 'year_as_book', label: 'Your Year as a Book (audiobooks only)' },
-];
 
 function isTopAlbumQuestion(q: Pick<Question, 'prompt' | 'subtitle'>): boolean {
   return (
@@ -203,7 +174,6 @@ export function QuizStudioPage() {
   const [otherQuizzes, setOtherQuizzes] = useState<Quiz[]>([]);
   const [realSubmissions, setSubmissions] = useState<Submission[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
-  const [playlists, setPlaylists] = useState<SpotifyPlaylist[]>([]);
   const [tab, setTab] = useState<'data' | 'questions' | 'scoring'>('data');
   const [copyModalOpen, setCopyModalOpen] = useState(false);
 
@@ -212,17 +182,9 @@ export function QuizStudioPage() {
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  // Import state
-  const [importFile, setImportFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<ImportPreview | null>(null);
-  const [mapping, setMapping] = useState<Record<string, string>>({});
-  const [importErrors, setImportErrors] = useState<{ row: number; nickname: string; error: string }[]>([]);
-
   // Generator options
   const [maxGen, setMaxGen] = useState(15);
   const maxGenEdited = useRef(false);
-  const [genPlaylistId, setGenPlaylistId] = useState('');
-  const [playlistOverrideOpen, setPlaylistOverrideOpen] = useState(false);
   const [questionMix, setQuestionMix] = useState<QuestionMix>('all_music');
   const [mixInfoPinned, setMixInfoPinned] = useState(false);
   const [mixInfoHovered, setMixInfoHovered] = useState(false);
@@ -327,9 +289,6 @@ export function QuizStudioPage() {
     setScoring(qz.scoring);
     setSubmissions(subs);
     setQuestions(qs);
-    if (me.host?.spotify_connected) {
-      api.listPlaylists().then(setPlaylists).catch(() => {});
-    }
   }, [quizId]);
 
   useEffect(() => {
@@ -708,40 +667,6 @@ export function QuizStudioPage() {
     setSubmissionInspect((prev) => toggleSubmissionRowExpanded(prev, subId));
   }
 
-  async function handleFileSelect(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file || !quiz) return;
-    setError('');
-    setNotice('');
-    setImportErrors([]);
-    setImportFile(file);
-    try {
-      const pv = await api.previewImport(quiz.id, file);
-      setPreview(pv);
-      setMapping(pv.suggested_mapping);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Preview failed.');
-    }
-  }
-
-  async function handleCommitImport() {
-    if (!quiz || !importFile) return;
-    setBusy(true);
-    setError('');
-    try {
-      const res = await api.commitImport(quiz.id, importFile, mapping);
-      setNotice(`Imported ${res.imported_count} contestant(s).`);
-      setImportErrors(res.row_errors);
-      setPreview(null);
-      setImportFile(null);
-      setSubmissions(await api.listSubmissions(quiz.id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Import failed.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function handleGenerate() {
     if (!quiz || tourActive) return;
     setBusy(true);
@@ -751,7 +676,6 @@ export function QuizStudioPage() {
       const qs = await api.generateQuestions(quiz.id, {
         max_questions: Math.min(60, Math.max(1, maxGen)),
         replace_existing: true,
-        playlist_id: genPlaylistId || null,
         auto_search_spotify: true,
         question_mix: questionMix,
       });
@@ -937,7 +861,6 @@ export function QuizStudioPage() {
   const songQuestions = displayQuestions.filter(isSongPlaybackQuestion);
   const matchedSongCount = songQuestions.filter((q) => Boolean(q.track)).length;
   const missingSongCount = songQuestions.length - matchedSongCount;
-  const selectedPlaylist = playlists.find((pl) => pl.id === genPlaylistId) ?? null;
 
   return (
     <div className="min-h-screen bg-[#0B0D0E] text-[#F5F7F5]">
@@ -1000,7 +923,7 @@ export function QuizStudioPage() {
         <nav className="mx-auto flex max-w-6xl gap-1 px-6">
           {(
             [
-              ['data', `1. Contestant Data (${submissions.length})`],
+              ['data', `1. Submissions (${submissions.length})`],
               ['questions', `2. Quiz Questions (${displayQuestions.length})`],
               ['scoring', '3. Scoring & Settings'],
             ] as const
@@ -1072,85 +995,6 @@ export function QuizStudioPage() {
               <div className="flex justify-center lg:col-span-4">
                 <QrCodeBox url={intakeUrl} size={160} label="Wrapped 2026 intake QR code" />
               </div>
-            </section>
-
-            <section className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h2 className="text-2xl font-bold">Import CSV / Excel (Microsoft Forms)</h2>
-                  <p className="text-sm text-[#B3BDB8]">
-                    Upload a <code>.csv</code> or <code>.xlsx</code> export, verify column mapping,
-                    and import.
-                  </p>
-                </div>
-                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#1D2226] border border-[#3D474F] px-4 py-2.5 text-sm font-semibold hover:border-[#1ED760]">
-                  <Upload className="h-4 w-4" aria-hidden="true" />
-                  Choose .csv or .xlsx
-                  <input
-                    type="file"
-                    accept=".csv,.xlsx"
-                    onChange={handleFileSelect}
-                    className="sr-only"
-                  />
-                </label>
-              </div>
-
-              {!tourActive && preview && (
-                <div className="space-y-4 border-t border-[#2A3137] pt-4">
-                  <p className="text-sm font-semibold text-[#1ED760]">
-                    Detected {preview.total_rows} row(s) and {preview.headers.length} column(s). Map
-                    columns below:
-                  </p>
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {IMPORT_FIELDS.map((f) => (
-                      <div key={f.key}>
-                        <label
-                          htmlFor={`map-${f.key}`}
-                          className="block text-xs font-medium text-[#B3BDB8] mb-1"
-                        >
-                          {f.label}
-                        </label>
-                        <select
-                          id={`map-${f.key}`}
-                          value={mapping[f.key] ?? ''}
-                          onChange={(e) =>
-                            setMapping((prev) => ({ ...prev, [f.key]: e.target.value }))
-                          }
-                          className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2 text-sm text-[#F5F7F5]"
-                        >
-                          <option value="">— Ignore —</option>
-                          {preview.headers.map((h) => (
-                            <option key={h} value={h}>
-                              {h}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleCommitImport}
-                    disabled={busy || !mapping.nickname}
-                    className="rounded-lg bg-[#1ED760] px-5 py-2.5 text-sm font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-40"
-                  >
-                    {busy ? 'Importing...' : `Import ${preview.total_rows} Rows`}
-                  </button>
-                </div>
-              )}
-
-              {!tourActive && importErrors.length > 0 && (
-                <div className="rounded-lg border border-[#F5B82E] bg-[#0B0D0E] p-4 text-sm space-y-1">
-                  <p className="font-semibold text-[#F5B82E]">
-                    {importErrors.length} row(s) skipped due to validation errors:
-                  </p>
-                  {importErrors.map((re) => (
-                    <p key={re.row} className="text-[#B3BDB8]">
-                      Row {re.row} ({re.nickname || 'blank'}): {re.error}
-                    </p>
-                  ))}
-                </div>
-              )}
             </section>
 
             <section className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 space-y-5">
@@ -1363,34 +1207,6 @@ export function QuizStudioPage() {
                         className="tabular-nums-mono h-10 w-20 rounded-lg border border-[#3D474F] bg-[#14171A] px-3 text-sm text-[#F5F7F5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1ED760]"
                       />
                     </div>
-
-                    {playlists.length > 0 && (
-                      <button
-                        type="button"
-                        aria-expanded={playlistOverrideOpen}
-                        aria-controls="gen-playlist-override"
-                        onClick={() => setPlaylistOverrideOpen((open) => !open)}
-                        className={`inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap ${
-                          selectedPlaylist
-                            ? 'border-[#1ED760]/40 bg-[#1ED760]/10 text-[#1ED760] hover:bg-[#1ED760]/15'
-                            : 'border-[#2A3137] bg-[#14171A] text-[#B3BDB8] hover:border-[#3D474F] hover:text-[#F5F7F5]'
-                        }`}
-                      >
-                        <ListMusic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>Playlist override</span>
-                        {selectedPlaylist && (
-                          <span className="max-w-[10rem] truncate rounded bg-[#0B0D0E]/70 px-1.5 py-0.5 text-[11px] font-semibold text-[#F5F7F5]">
-                            {selectedPlaylist.name}
-                          </span>
-                        )}
-                        <ChevronDown
-                          className={`h-3.5 w-3.5 shrink-0 transition-transform ${
-                            playlistOverrideOpen ? 'rotate-180' : ''
-                          }`}
-                          aria-hidden="true"
-                        />
-                      </button>
-                    )}
                   </div>
 
                   <div className="flex flex-col gap-2.5 border-t border-[#2A3137] pt-3 sm:flex-row sm:flex-wrap sm:items-center lg:shrink-0 lg:border-t-0 lg:pt-0">
@@ -1421,52 +1237,6 @@ export function QuizStudioPage() {
                     </button>
                   </div>
                 </div>
-
-                {playlists.length > 0 && playlistOverrideOpen && (
-                  <div
-                    id="gen-playlist-override"
-                    className="flex flex-col gap-2 border-t border-[#2A3137] pt-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-                      <label
-                        htmlFor="gen-playlist-select"
-                        className="shrink-0 text-xs font-medium text-[#B3BDB8]"
-                      >
-                        Playlist track override
-                      </label>
-                      <select
-                        id="gen-playlist-select"
-                        aria-label="Match Spotify playlist tracks"
-                        value={genPlaylistId}
-                        onChange={(e) => setGenPlaylistId(e.target.value)}
-                        className="h-9 w-full max-w-md rounded-lg border border-[#3D474F] bg-[#14171A] px-3 text-sm text-[#F5F7F5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1ED760]"
-                      >
-                        <option value="">Auto-match via Spotify catalog (default)</option>
-                        {playlists.map((pl) => (
-                          <option key={pl.id} value={pl.id}>
-                            {pl.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      {genPlaylistId ? (
-                        <button
-                          type="button"
-                          onClick={() => setGenPlaylistId('')}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#B3BDB8] hover:bg-[#1D2226] hover:text-[#F5F7F5]"
-                        >
-                          <X className="h-3.5 w-3.5" aria-hidden="true" />
-                          Reset to auto-match
-                        </button>
-                      ) : (
-                        <span className="text-xs text-[#8B9690]">
-                          Optional: prefer tracks from one of your Spotify playlists.
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
               </div>
 
               {!tourActive && auditOpen && (
@@ -1488,9 +1258,8 @@ export function QuizStudioPage() {
 
               {submissions.length === 0 ? (
                 <p className="text-sm text-[#8B9690]">
-                  No contestant submissions yet. Share the intake link above, import a CSV/XLSX
-                  sheet, or copy submissions from another quiz (at least 2 submissions needed to
-                  auto-generate).
+                  No contestant submissions yet. Share the intake link above or copy submissions
+                  from another quiz (at least 2 submissions needed to auto-generate).
                 </p>
               ) : (
                 <div className="overflow-x-auto">

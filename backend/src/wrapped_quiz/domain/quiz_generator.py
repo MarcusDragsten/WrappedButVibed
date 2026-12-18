@@ -422,7 +422,6 @@ class QuizGenerator:
         submissions: list[WrappedSubmission],
         max_questions: int = 15,
         seed: int | None = None,
-        playlist_tracks: list[TrackRef] | None = None,
         question_mix: QuestionMix = QuestionMix.ALL_MUSIC,
     ) -> list[Question]:
         ordered, _ = self.generate_with_song_targets(
@@ -430,7 +429,6 @@ class QuizGenerator:
             submissions=submissions,
             max_questions=max_questions,
             seed=seed,
-            playlist_tracks=playlist_tracks,
             question_mix=question_mix,
         )
         return ordered
@@ -441,7 +439,6 @@ class QuizGenerator:
         submissions: list[WrappedSubmission],
         max_questions: int = 15,
         seed: int | None = None,
-        playlist_tracks: list[TrackRef] | None = None,
         question_mix: QuestionMix = QuestionMix.ALL_MUSIC,
     ) -> tuple[list[Question], dict[str, SongTarget]]:
         if len(submissions) < 2:
@@ -450,7 +447,6 @@ class QuizGenerator:
         mix = QuestionMix(question_mix)
         weights = QUESTION_MIX_WEIGHTS[mix]
         rng = random.Random(seed)
-        tracks = playlist_tracks or []
         nicknames = [s.nickname for s in submissions]
         song_targets: dict[str, SongTarget] = {}
         priority_tiers: dict[str, int] = {}
@@ -460,7 +456,6 @@ class QuizGenerator:
                 quiz_id,
                 submissions,
                 nicknames,
-                tracks,
                 rng,
                 song_targets,
                 priority_tiers,
@@ -490,7 +485,6 @@ class QuizGenerator:
             quiz_id,
             submissions,
             nicknames,
-            tracks,
             buckets,
             rng,
             song_targets,
@@ -767,10 +761,7 @@ class QuizGenerator:
             regular_questions=selected,
             regular_song_targets=regular_targets,
             max_rounds=boss_budget,
-            tracks=tracks,
             rng=rng,
-            match_track_fn=_match_track,
-            match_artist_fn=_match_artist_track,
             song_target_cls=SongTarget,
         )
 
@@ -789,67 +780,6 @@ class QuizGenerator:
         }
 
         self._attach_background_targets(ordered, submissions, selected_targets, rng)
-
-        if tracks:
-            used_uris = {q.track.uri for q in ordered if q.track is not None}
-            mystery_uris = {
-                q.track.uri
-                for q in ordered
-                if q.track is not None
-                and q.category in (RoundCategory.TOP_SONG_MYSTERY, RoundCategory.MYSTERY_PROFILE)
-            }
-            for q in ordered:
-                if q.track is not None:
-                    continue
-                target = selected_targets.get(q.id)
-                if target is not None and not target.is_background and target.kind == "album":
-                    matched = _match_album_track(
-                        target.query,
-                        tracks,
-                        exclude_uris=used_uris,
-                        mystery_uris=mystery_uris,
-                    )
-                    if matched is not None:
-                        apply_matched_track(q, target, matched)
-                        used_uris.add(matched.uri)
-            for q in ordered:
-                if q.track is not None:
-                    continue
-                target = selected_targets.get(q.id)
-                if target is not None and not target.is_background and target.kind == "artist":
-                    matched = _match_artist_track(
-                        target.query,
-                        tracks,
-                        exclude_uris=used_uris,
-                        mystery_uris=mystery_uris,
-                    )
-                    if matched is not None:
-                        apply_matched_track(q, target, matched)
-                        used_uris.add(matched.uri)
-                        if q.category == RoundCategory.MYSTERY_PROFILE:
-                            mystery_uris.add(matched.uri)
-            for q in ordered:
-                if q.track is not None:
-                    continue
-                target = selected_targets.get(q.id)
-                if target is None or not target.is_background:
-                    continue
-                blocked_uris = used_uris | mystery_uris
-                matched: TrackRef | None = None
-                if target.kind == "song":
-                    avail = [t for t in tracks if t.uri not in blocked_uris]
-                    matched = _match_track(target.query, avail)
-                elif target.kind == "artist":
-                    matched = _match_artist_track(
-                        target.query,
-                        tracks,
-                        exclude_uris=blocked_uris,
-                        mystery_uris=mystery_uris,
-                        allow_excluded_fallback=False,
-                    )
-                if matched is not None:
-                    apply_matched_track(q, target, matched)
-                    used_uris.add(matched.uri)
 
         return ordered, selected_targets
 
@@ -989,7 +919,6 @@ class QuizGenerator:
         quiz_id: str,
         submissions: list[WrappedSubmission],
         nicknames: list[str],
-        tracks: list[TrackRef],
         buckets: dict[RoundCategory, list[Question]],
         rng: random.Random,
         song_targets: dict[str, SongTarget],
@@ -1045,7 +974,6 @@ class QuizGenerator:
                 quiz_id=quiz_id,
                 sub=sub,
                 nicknames=nicknames,
-                tracks=tracks,
                 all_song_counts=all_song_counts,
                 all_artist_counts=all_artist_counts,
                 album_counts=album_counts,
@@ -1068,7 +996,6 @@ class QuizGenerator:
         quiz_id: str,
         sub: WrappedSubmission,
         nicknames: list[str],
-        tracks: list[TrackRef],
         all_song_counts: Counter[str],
         all_artist_counts: Counter[str],
         album_counts: Counter[str],
@@ -1084,7 +1011,6 @@ class QuizGenerator:
     ) -> Question | None:
         for song in sub.top_songs[1:]:
             if _norm(song) and all_song_counts[_norm(song)] == 1:
-                matched = _match_track(song, tracks)
                 opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
                 qid = str(uuid.uuid4())
                 song_targets[qid] = SongTarget(
@@ -1098,14 +1024,11 @@ class QuizGenerator:
                     category=RoundCategory.TOP_SONG_MYSTERY,
                     kind=QuestionKind.MULTIPLE_CHOICE,
                     prompt="Whose 2026 Top 5 Songs included this track?",
-                    subtitle="Track masked until reveal."
-                    if matched
-                    else f'Top 5 Track: "{song}"',
+                    subtitle=f'Top 5 Track: "{song}"',
                     options=opts,
                     correct_option_index=correct_idx,
                     reveal_detail=f"{sub.nickname}'s Top 5 Song: {song}",
                     spoiler_shield=True,
-                    track=matched,
                     subject_nickname=sub.nickname,
                 )
 
@@ -1178,7 +1101,7 @@ class QuizGenerator:
 
         if sub.audio_twin_gift_song and gift_counts[_norm(sub.audio_twin_gift_song)] == 1:
             return self._build_gift_song_question(
-                quiz_id, sub, nicknames, tracks, rng, song_targets
+                quiz_id, sub, nicknames, rng, song_targets
             )
 
         if sub.listening_power is not None:
@@ -1338,7 +1261,6 @@ class QuizGenerator:
         quiz_id: str,
         sub: WrappedSubmission,
         nicknames: list[str],
-        tracks: list[TrackRef],
         rng: random.Random,
         song_targets: dict[str, SongTarget],
     ) -> Question:
@@ -1352,7 +1274,7 @@ class QuizGenerator:
             masked_subtitle="Track masked until reveal.",
         )
         song_targets[qid] = target
-        q = Question(
+        return Question(
             id=qid,
             quiz_id=quiz_id,
             position=0,
@@ -1365,17 +1287,12 @@ class QuizGenerator:
             reveal_detail=f"{sub.nickname}'s Audio Twin gift: {gift_song}",
             subject_nickname=sub.nickname,
         )
-        matched = _match_track(gift_song, tracks)
-        if matched is not None:
-            apply_matched_track(q, target, matched)
-        return q
 
     def _build_shared_rounds(
         self,
         quiz_id: str,
         submissions: list[WrappedSubmission],
         nicknames: list[str],
-        tracks: list[TrackRef],
         rng: random.Random,
         song_targets: dict[str, SongTarget],
         priority_tiers: dict[str, int],
@@ -1511,10 +1428,6 @@ class QuizGenerator:
                 correct_option_index=correct_idx,
                 reveal_detail=reveal_detail,
             )
-            if kind == "song":
-                matched = _match_track(label, tracks)
-                if matched is not None:
-                    apply_matched_track(q, target, matched)
             questions.append(q)
 
         return questions
@@ -1524,7 +1437,6 @@ class QuizGenerator:
         quiz_id: str,
         submissions: list[WrappedSubmission],
         nicknames: list[str],
-        tracks: list[TrackRef],
         rng: random.Random,
         song_targets: dict[str, SongTarget],
         priority_tiers: dict[str, int],
@@ -1560,7 +1472,6 @@ class QuizGenerator:
             )
             if has_unique_top1:
                 song = sub.top_songs[0]
-                matched = _match_track(song, tracks)
                 opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
                 detail = f"#1 Song: {song}"
                 if sub.top_song_play_count:
@@ -1578,14 +1489,11 @@ class QuizGenerator:
                     category=RoundCategory.TOP_SONG_MYSTERY,
                     kind=QuestionKind.MULTIPLE_CHOICE,
                     prompt="Whose #1 Song of 2026 is playing?",
-                    subtitle="Listen closely — track details are masked until reveal."
-                    if matched
-                    else f'Mystery #1 Track: "{song}"',
+                    subtitle=f'Mystery #1 Track: "{song}"',
                     options=opts,
                     correct_option_index=correct_idx,
                     reveal_detail=detail,
                     spoiler_shield=True,
-                    track=matched,
                     subject_nickname=sub.nickname,
                 )
                 tier0.append(q)
@@ -1595,7 +1503,6 @@ class QuizGenerator:
                 and song_key(sub.intro_track)
                 and intro_counts[song_key(sub.intro_track)] == 1
             ):
-                matched = _match_track(sub.intro_track, tracks)
                 opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
                 qid = str(uuid.uuid4())
                 song_targets[qid] = SongTarget(
@@ -1611,14 +1518,11 @@ class QuizGenerator:
                         category=RoundCategory.TOP_SONG_MYSTERY,
                         kind=QuestionKind.MULTIPLE_CHOICE,
                         prompt="Whose 2026 Intro Track (first song of the year) was this?",
-                        subtitle="Track masked until reveal."
-                        if matched
-                        else f'First song of 2026: "{sub.intro_track}"',
+                        subtitle=f'First song of 2026: "{sub.intro_track}"',
                         options=opts,
                         correct_option_index=correct_idx,
                         reveal_detail=f"Intro Track: {sub.intro_track}",
                         spoiler_shield=True,
-                        track=matched,
                         subject_nickname=sub.nickname,
                     )
                 )
@@ -1633,7 +1537,6 @@ class QuizGenerator:
                 if not key or key in seen_for_sub or all_song_counts[key] != 1:
                     continue
                 seen_for_sub.add(key)
-                matched = _match_track(song, tracks)
                 opts, correct_idx = _pick_options(sub.nickname, nicknames, rng)
                 qid = str(uuid.uuid4())
                 song_targets[qid] = SongTarget(
@@ -1649,14 +1552,11 @@ class QuizGenerator:
                         category=RoundCategory.TOP_SONG_MYSTERY,
                         kind=QuestionKind.MULTIPLE_CHOICE,
                         prompt="Whose 2026 Top 5 Songs included this track?",
-                        subtitle="Track masked until reveal."
-                        if matched
-                        else f'Top 5 Track: "{song}"',
+                        subtitle=f'Top 5 Track: "{song}"',
                         options=opts,
                         correct_option_index=correct_idx,
                         reveal_detail=f"{sub.nickname}'s Top 5 Song: {song}",
                         spoiler_shield=True,
-                        track=matched,
                         subject_nickname=sub.nickname,
                     )
                 )
@@ -1667,7 +1567,7 @@ class QuizGenerator:
                 and gift_counts[song_key(sub.audio_twin_gift_song)] == 1
             ):
                 gift_q = self._build_gift_song_question(
-                    quiz_id, sub, nicknames, tracks, rng, song_targets
+                    quiz_id, sub, nicknames, rng, song_targets
                 )
                 priority_tiers[gift_q.id] = 4
                 tier4.append(gift_q)
@@ -1677,7 +1577,6 @@ class QuizGenerator:
                 quiz_id,
                 submissions,
                 nicknames,
-                tracks,
                 rng,
                 song_targets,
                 priority_tiers,
@@ -1841,7 +1740,6 @@ class QuizGenerator:
                 quiz_id,
                 submissions,
                 nicknames,
-                [],
                 rng,
                 song_targets,
                 priority_tiers,
@@ -1854,7 +1752,6 @@ class QuizGenerator:
                 quiz_id,
                 submissions,
                 nicknames,
-                [],
                 rng,
                 song_targets,
                 priority_tiers,

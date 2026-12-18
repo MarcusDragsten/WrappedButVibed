@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 from pathlib import Path
 
 import pytest
 
+from wrapped_quiz.application.quiz_service import QuizService
 from wrapped_quiz.domain.entities import (
     PlayerAnswer,
     PlayerState,
@@ -116,14 +118,18 @@ def test_quiz_generator_covers_all_five_categories_and_matches_tracks() -> None:
             artist="Sabrina Carpenter",
         ),
     ]
-    questions = QuizGenerator().generate(
+    questions, targets = QuizGenerator().generate_with_song_targets(
         quiz_id="q1",
         submissions=subs,
         max_questions=15,
         seed=42,
-        playlist_tracks=tracks,
         question_mix=QuestionMix.MUSIC_HEAVY,
     )
+
+    async def fake_search(_query: str) -> list[TrackRef]:
+        return tracks
+
+    asyncio.run(QuizService(None, None, None)._auto_match_tracks(questions, targets, fake_search))  # type: ignore[arg-type]
     assert len(questions) == 15
     categories = {q.category for q in questions}
     assert categories == set(RoundCategory)
@@ -153,7 +159,7 @@ def test_match_track_disambiguates_title_and_artist() -> None:
     assert _match_track("Adele - Hello", tracks) == adele
     assert _match_track("Hello by Adele", tracks) == adele
     assert _match_track("Get Lucky - Daft Punk", tracks) == daft
-    # Falls back to exact track title when artist is omitted or not in the playlist
+    # Falls back to exact track title when artist is omitted or not in the candidate list
     assert _match_track("Hello", tracks) == lionel
     assert _match_track("Hello - Unknown Cover", tracks) == lionel
 
@@ -355,19 +361,23 @@ def test_match_artist_track_accent_punctuation_and_exclusions() -> None:
     assert _match_artist_track("Queen", [latifah]) is None
 
 
-def test_playlist_matching_attaches_unused_artist_track_without_spoiling_mystery_song() -> None:
+def test_auto_matching_attaches_unused_artist_track_without_spoiling_mystery_song() -> None:
     subs = _sample_submissions()
     m83_mystery = TrackRef(uri="spotify:track:m83-mc", name="Midnight City", artist="M83")
     m83_other = TrackRef(uri="spotify:track:m83-wait", name="Wait", artist="M83")
 
-    qs = QuizGenerator().generate(
+    qs, targets = QuizGenerator().generate_with_song_targets(
         "q1",
         subs,
         max_questions=15,
         seed=42,
-        playlist_tracks=[m83_mystery, m83_other],
         question_mix=QuestionMix.MUSIC_HEAVY,
     )
+
+    async def fake_search(_query: str) -> list[TrackRef]:
+        return [m83_mystery, m83_other]
+
+    asyncio.run(QuizService(None, None, None)._auto_match_tracks(qs, targets, fake_search))  # type: ignore[arg-type]
     m83_song_q = next(q for q in qs if q.reveal_detail and "Midnight City" in q.reveal_detail)
     m83_artist_q = next(
         q
@@ -601,7 +611,7 @@ def test_match_album_track_prefers_exact_over_deluxe_and_reissue_subtitle() -> N
     )
 
 
-def test_top_album_promoted_to_music_pool_and_matches_playlist_without_spoiling() -> None:
+def test_top_album_promoted_to_music_pool_and_matches_without_spoiling() -> None:
     subs = [
         WrappedSubmission(
             id="s1",
@@ -658,9 +668,13 @@ def test_top_album_promoted_to_music_pool_and_matches_playlist_without_spoiling(
         subs,
         max_questions=10,
         seed=42,
-        playlist_tracks=tracks,
         question_mix=QuestionMix.ALL_MUSIC,
     )
+
+    async def fake_search(_query: str) -> list[TrackRef]:
+        return tracks
+
+    asyncio.run(QuizService(None, None, None)._auto_match_tracks(qs, targets, fake_search))  # type: ignore[arg-type]
     album_qs = [q for q in qs if q.reveal_detail and "Top Album:" in q.reveal_detail]
     assert len(album_qs) == 2
     assert all(q.category == RoundCategory.TOP_ARTIST for q in album_qs)

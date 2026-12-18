@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -354,7 +354,6 @@ class QuestionResponseSchema(QuestionInputSchema):
 class GenerateQuestionsSchema(BaseModel):
     max_questions: int = Field(default=15, ge=1, le=60)
     replace_existing: bool = True
-    playlist_id: str | None = None
     seed: int | None = None
     auto_search_spotify: bool = True
     question_mix: QuestionMix = QuestionMix.ALL_MUSIC
@@ -388,18 +387,6 @@ class CreateGameSchema(BaseModel):
 class JoinGameSchema(BaseModel):
     nickname: str = Field(default="", max_length=24)
     reconnect_token: str | None = None
-
-
-class ImportPreviewResponse(BaseModel):
-    headers: list[str]
-    sample_rows: list[dict[str, str]]
-    total_rows: int
-    suggested_mapping: dict[str, str]
-
-
-class ImportCommitResponse(BaseModel):
-    imported_count: int
-    row_errors: list[dict[str, Any]]
 
 
 class AuditSubmissionsRequestSchema(BaseModel):

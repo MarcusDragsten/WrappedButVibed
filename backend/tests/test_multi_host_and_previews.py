@@ -336,19 +336,10 @@ def test_non_spotify_host_gets_catalog_fallback_but_private_endpoints_stay_locke
         assert any(item["track"] is not None for item in mix_body["items"])
 
         # 6. User-scoped Spotify endpoints MUST still reject non-Spotify hosts with 400
-        assert client.get("/api/spotify/playlists").status_code == 400
-        assert client.get("/api/spotify/playlists/pl_1/items").status_code == 400
         assert (
             client.post(f"/api/quizzes/{quiz_id}/team-wrapped/playlist", json={}).status_code == 400
         )
         assert client.get("/api/auth/spotify/token").status_code == 400
-        assert (
-            client.post(
-                f"/api/quizzes/{quiz_id}/questions/generate",
-                json={"playlist_id": "pl_1"},
-            ).status_code
-            == 400
-        )
 
 
 def test_audio_preview_url_allowlist_and_matcher() -> None:

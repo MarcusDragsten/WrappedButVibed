@@ -49,48 +49,7 @@ class _FakeQuestionRepo:
 
 @pytest.mark.asyncio
 async def test_spotify_2026_endpoints_and_search_limit_clamping() -> None:
-    seen_requests: list[tuple[str, str]] = []
-
     def handler(request: httpx.Request) -> httpx.Response:
-        seen_requests.append((request.method, str(request.url)))
-        if request.url.path == "/v1/me/playlists":
-            return httpx.Response(
-                200,
-                json={
-                    "items": [
-                        {
-                            "id": "pl_2026",
-                            "name": "Wrapped Party 2026",
-                            "owner": {"display_name": "Marcus"},
-                            "collaborative": False,
-                            "items": {"total": 2},
-                            "images": [{"url": "https://img.example/pl.jpg"}],
-                        }
-                    ]
-                },
-            )
-        if request.url.path == "/v1/playlists/pl_2026/items":
-            return httpx.Response(
-                200,
-                json={
-                    "items": [
-                        {
-                            "item": {
-                                "type": "track",
-                                "uri": "spotify:track:abc",
-                                "name": "Midnight City",
-                                "artists": [{"name": "M83"}],
-                                "album": {
-                                    "name": "Hurry Up, We're Dreaming",
-                                    "images": [{"url": "https://img.example/a.jpg"}],
-                                },
-                                "external_urls": {"spotify": "https://open.spotify.com/track/abc"},
-                            }
-                        }
-                    ],
-                    "next": None,
-                },
-            )
         if request.url.path == "/v1/search":
             assert int(request.url.params["limit"]) <= 10
             return httpx.Response(
@@ -122,18 +81,9 @@ async def test_spotify_2026_endpoints_and_search_limit_clamping() -> None:
     assert "code_challenge_method=S256" in auth_url
     assert "streaming" in auth_url
     assert "playlist-modify-private" in auth_url
+    assert "playlist-read-private" not in auth_url
+    assert "playlist-read-collaborative" not in auth_url
     assert len(verifier) >= 43
-
-    playlists = await client.list_user_playlists("tok")
-    assert len(playlists) == 1
-    assert playlists[0]["id"] == "pl_2026"
-
-    items = await client.get_playlist_items("tok", "pl_2026")
-    assert len(items) == 1
-    assert items[0].name == "Midnight City"
-    assert items[0].album_name == "Hurry Up, We're Dreaming"
-    assert any("/v1/playlists/pl_2026/items" in url for _, url in seen_requests)
-    assert not any("/tracks" in url for _, url in seen_requests)
 
     # Requesting limit=50 must be clamped to <= 10 per 2026 Search API
     found = await client.search_tracks("tok", "Espresso", limit=50)
@@ -284,7 +234,7 @@ def _make_service(submissions: list[WrappedSubmission]) -> QuizService:
 
 
 @pytest.mark.asyncio
-async def test_auto_match_attaches_tracks_masks_subtitle_and_respects_playlist_priority() -> None:
+async def test_auto_match_attaches_tracks_and_masks_subtitle() -> None:
     subs = [
         WrappedSubmission(
             id="s1",
@@ -307,12 +257,13 @@ async def test_auto_match_attaches_tracks_masks_subtitle_and_respects_playlist_p
     ]
     service = _make_service(subs)
 
-    playlist_track = TrackRef(
-        uri="spotify:track:playlist-m83",
+    m83_track = TrackRef(
+        uri="spotify:track:m83",
         name="Midnight City",
         artist="M83",
     )
     catalog: dict[str, list[TrackRef]] = {
+        "Midnight City - M83": [m83_track],
         "Bohemian Rhapsody - Queen": [
             TrackRef(uri="spotify:track:cover", name="Bohemian Rhapsody", artist="Cover Band"),
             TrackRef(
@@ -331,27 +282,22 @@ async def test_auto_match_attaches_tracks_masks_subtitle_and_respects_playlist_p
             TrackRef(uri="spotify:track:starlight", name="Starlight", artist="Muse")
         ],
     }
-    searched_queries: list[str] = []
 
     async def fake_search(query: str) -> list[TrackRef]:
-        searched_queries.append(query)
         return catalog.get(query, [])
 
     qs = await service.generate_questions(
         "qz1",
         "host1",
         max_questions=20,
-        playlist_tracks=[playlist_track],
         seed=42,
         track_searcher=fake_search,
     )
 
-    # Playlist match must take priority and never trigger a redundant search
-    assert "Midnight City - M83" not in searched_queries
     m83_q = next(q for q in qs if q.reveal_detail and "Midnight City - M83" in q.reveal_detail)
-    assert m83_q.track == playlist_track
+    assert m83_q.track == m83_track
 
-    # Unmatched #1 Song gets matched via search, picks exact artist over cover, and masks subtitle
+    # #1 Song gets matched via search, picks exact artist over cover, and masks subtitle
     bohemian_q = next(
         q for q in qs if q.reveal_detail and "Bohemian Rhapsody - Queen" in q.reveal_detail
     )

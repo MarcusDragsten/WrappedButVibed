@@ -3,14 +3,12 @@ import type {
   CopySubmissionsPayload,
   CopySubmissionsResponse,
   CreateTeamPlaylistResponse,
-  ImportPreview,
   Question,
   QuestionMix,
   Quiz,
   ResolveMixtapeResponse,
   ScoringConfig,
   SharedTeamWrappedData,
-  SpotifyPlaylist,
   Submission,
   SubmissionAuditReport,
   SubmissionUpdate,
@@ -255,27 +253,6 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  previewImport: (quizId: string, file: File) => {
-    const fd = new FormData();
-    fd.append('file', file);
-    return request<ImportPreview>(`/api/quizzes/${quizId}/import/preview`, {
-      method: 'POST',
-      body: fd,
-    });
-  },
-  commitImport: (quizId: string, file: File, mapping: Record<string, string>) => {
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('mapping', JSON.stringify(mapping));
-    return request<{
-      imported_count: number;
-      row_errors: { row: number; nickname: string; error: string }[];
-    }>(`/api/quizzes/${quizId}/import/commit`, {
-      method: 'POST',
-      body: fd,
-    });
-  },
-
   listQuestions: (quizId: string) =>
     request<Question[]>(`/api/quizzes/${quizId}/questions`),
   generateQuestions: (
@@ -283,7 +260,6 @@ export const api = {
     opts: {
       max_questions: number;
       replace_existing: boolean;
-      playlist_id?: string | null;
       auto_search_spotify?: boolean;
       question_mix?: QuestionMix;
     }
@@ -337,9 +313,6 @@ export const api = {
       opts
     ),
 
-  listPlaylists: () => request<SpotifyPlaylist[]>('/api/spotify/playlists'),
-  getPlaylistItems: (playlistId: string) =>
-    request<TrackRef[]>(`/api/spotify/playlists/${playlistId}/items`),
   searchTracks: (q: string) =>
     request<TrackRef[]>(`/api/spotify/search?q=${encodeURIComponent(q)}&limit=10`),
   getAudioPreview: (title: string, artist = '') => {

@@ -141,22 +141,6 @@ export interface AuthState {
   signup_invite_required: boolean;
 }
 
-export interface SpotifyPlaylist {
-  id: string;
-  name: string;
-  owner: string;
-  collaborative: boolean;
-  track_count: number;
-  image_url?: string | null;
-}
-
-export interface ImportPreview {
-  headers: string[];
-  sample_rows: Record<string, string>[];
-  total_rows: number;
-  suggested_mapping: Record<string, string>;
-}
-
 export interface LiveTrackPayload {
   uri: string;
   start_ms: number;

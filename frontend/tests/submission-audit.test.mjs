@@ -55,10 +55,9 @@ test('QuizStudioPage separates submission management header from labeled quiz ge
 
   assert.match(src, /htmlFor="gen-question-mix"/);
   assert.match(src, /htmlFor="gen-max-questions"/);
-  assert.match(src, /aria-expanded=\{playlistOverrideOpen\}/);
-  assert.match(src, /aria-controls="gen-playlist-override"/);
-  assert.match(src, /Auto-match via Spotify catalog \(default\)/);
-  assert.doesNotMatch(src, /No playlist track matching/);
+  assert.doesNotMatch(src, /gen-playlist-override|Playlist override|playlist_id/);
+  assert.doesNotMatch(src, /Import CSV \/ Excel|previewImport|commitImport/);
+  assert.match(src, /1\. Submissions \(/);
 
   assert.match(src, /aria-label="Explain question mix modes"/);
   assert.match(src, /aria-expanded=\{mixInfoOpen\}/);

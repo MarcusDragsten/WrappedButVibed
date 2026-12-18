@@ -20,8 +20,6 @@ SPOTIFY_HOST_SCOPES = (
     "streaming "
     "user-modify-playback-state "
     "user-read-playback-state "
-    "playlist-read-private "
-    "playlist-read-collaborative "
     "playlist-modify-private"
 )
 
@@ -191,66 +189,6 @@ class SpotifyClient:
         if resp.status_code >= 400:
             raise SpotifyAPIError(resp.status_code, f"Profile fetch failed: {resp.text}")
         return resp.json()
-
-    async def list_user_playlists(self, access_token: str) -> list[dict[str, Any]]:
-        client = self._http()
-        resp = await client.get(
-            f"{SPOTIFY_API_BASE}/me/playlists",
-            params={"limit": 50},
-            headers={"Authorization": f"Bearer {access_token}"},
-        )
-        if resp.status_code >= 400:
-            raise SpotifyAPIError(resp.status_code, f"Playlists fetch failed: {resp.text}")
-        data = resp.json()
-        items = []
-        for pl in data.get("items") or []:
-            if not pl:
-                continue
-            images = pl.get("images") or []
-            tracks_meta = pl.get("items") or pl.get("tracks") or {}
-            items.append(
-                {
-                    "id": pl["id"],
-                    "name": pl.get("name", "Untitled Playlist"),
-                    "owner": (pl.get("owner") or {}).get("display_name") or "",
-                    "collaborative": bool(pl.get("collaborative", False)),
-                    "track_count": tracks_meta.get("total", 0)
-                    if isinstance(tracks_meta, dict)
-                    else 0,
-                    "image_url": images[0].get("url") if images else None,
-                }
-            )
-        return items
-
-    async def get_playlist_items(self, access_token: str, playlist_id: str) -> list[TrackRef]:
-        # Feb 2026 Spotify Web API uses /playlists/{id}/items (not deprecated /tracks)
-        tracks: list[TrackRef] = []
-        url: str | None = f"{SPOTIFY_API_BASE}/playlists/{playlist_id}/items"
-        params: dict[str, Any] | None = {"limit": 50}
-        client = self._http()
-        while url and len(tracks) < 200:
-            resp = await client.get(
-                url,
-                params=params,
-                headers={"Authorization": f"Bearer {access_token}"},
-            )
-            if resp.status_code >= 400:
-                raise SpotifyAPIError(
-                    resp.status_code, f"Playlist items fetch failed: {resp.text}"
-                )
-            payload = resp.json()
-            for entry in payload.get("items") or []:
-                if not entry:
-                    continue
-                # Support both Feb 2026 `item` key and legacy `track` key
-                raw_track = entry.get("item") or entry.get("track")
-                if raw_track and raw_track.get("type", "track") == "track":
-                    ref = _extract_track(raw_track)
-                    if ref:
-                        tracks.append(ref)
-            url = payload.get("next")
-            params = None
-        return tracks
 
     async def search_tracks(
         self, access_token: str, query: str, limit: int = 10

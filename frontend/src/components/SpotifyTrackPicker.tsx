@@ -1,7 +1,7 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useState } from 'react';
 import { Music, Search, X } from 'lucide-react';
 import { api } from '../api/client';
-import type { SpotifyPlaylist, TrackRef } from '../types/models';
+import type { TrackRef } from '../types/models';
 import { clampCueSeconds, CUE_OFFSET_PRESETS_SEC, safeSpotifyImageUrl } from '../utils/spotifyPlayback';
 
 interface SpotifyTrackPickerProps {
@@ -22,14 +22,11 @@ export function SpotifyTrackPicker({
   onClose,
 }: SpotifyTrackPickerProps) {
   const canSearchCatalog = spotifyCatalogAvailable ?? spotifyConnected;
-  const [tab, setTab] = useState<'search' | 'playlists' | 'manual'>(
+  const [tab, setTab] = useState<'search' | 'manual'>(
     canSearchCatalog ? 'search' : 'manual'
   );
   const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<TrackRef[]>([]);
-  const [playlists, setPlaylists] = useState<SpotifyPlaylist[]>([]);
-  const [playlistTracks, setPlaylistTracks] = useState<TrackRef[]>([]);
-  const [selectedPlaylist, setSelectedPlaylist] = useState('');
   const [startSec, setStartSec] = useState(
     initialTrack ? Math.floor(initialTrack.start_ms / 1000) : 0
   );
@@ -42,17 +39,6 @@ export function SpotifyTrackPicker({
   const [manualArtist, setManualArtist] = useState(initialTrack?.artist ?? '');
   const [manualUrl, setManualUrl] = useState(initialTrack?.external_url ?? '');
 
-  useEffect(() => {
-    if (spotifyConnected && tab === 'playlists' && playlists.length === 0) {
-      setBusy(true);
-      api
-        .listPlaylists()
-        .then(setPlaylists)
-        .catch((e: Error) => setError(e.message))
-        .finally(() => setBusy(false));
-    }
-  }, [spotifyConnected, tab, playlists.length]);
-
   async function handleSearch(e: FormEvent) {
     e.preventDefault();
     if (!query.trim()) return;
@@ -63,20 +49,6 @@ export function SpotifyTrackPicker({
       setResults(tracks);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Search failed.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleLoadPlaylist(plId: string) {
-    setSelectedPlaylist(plId);
-    setError('');
-    setBusy(true);
-    try {
-      const items = await api.getPlaylistItems(plId);
-      setPlaylistTracks(items);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load playlist.');
     } finally {
       setBusy(false);
     }
@@ -134,19 +106,6 @@ export function SpotifyTrackPicker({
                 }`}
               >
                 Search Spotify
-              </button>
-            )}
-            {spotifyConnected && (
-              <button
-                type="button"
-                onClick={() => setTab('playlists')}
-                className={`rounded-lg px-4 py-2 text-sm font-semibold ${
-                  tab === 'playlists'
-                    ? 'bg-[#1ED760] text-[#071A0D]'
-                    : 'bg-[#1D2226] text-[#B3BDB8] hover:text-[#F5F7F5]'
-                }`}
-              >
-                My Playlists
               </button>
             )}
             <button
@@ -244,44 +203,6 @@ export function SpotifyTrackPicker({
                 })}
               </div>
             </>
-          )}
-
-          {tab === 'playlists' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap gap-2">
-                {playlists.map((pl) => (
-                  <button
-                    key={pl.id}
-                    type="button"
-                    onClick={() => handleLoadPlaylist(pl.id)}
-                    className={`rounded-lg border px-3 py-2 text-sm font-medium ${
-                      selectedPlaylist === pl.id
-                        ? 'border-[#1ED760] bg-[#1D2226] text-[#F5F7F5]'
-                        : 'border-[#2A3137] bg-[#0B0D0E] text-[#B3BDB8] hover:border-[#3D474F]'
-                    }`}
-                  >
-                    {pl.name} ({pl.track_count})
-                  </button>
-                ))}
-              </div>
-              {busy && <p className="text-sm text-[#B3BDB8]">Loading playlist tracks...</p>}
-              <div className="divide-y divide-[#2A3137]">
-                {playlistTracks.map((t) => (
-                  <button
-                    key={t.uri}
-                    type="button"
-                    onClick={() => pickTrack(t)}
-                    className="flex w-full items-center justify-between py-3 px-2 text-left hover:bg-[#1D2226] rounded-lg"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate font-semibold text-[#F5F7F5]">{t.name}</div>
-                      <div className="truncate text-sm text-[#B3BDB8]">{t.artist}</div>
-                    </div>
-                    <span className="text-sm font-semibold text-[#1ED760]">Attach</span>
-                  </button>
-                ))}
-              </div>
-            </div>
           )}
 
           {tab === 'manual' && (

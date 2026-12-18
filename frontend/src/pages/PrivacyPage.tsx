@@ -120,8 +120,8 @@ export function PrivacyPage() {
             <h2 className="text-lg font-bold">Spotify Hosts (OAuth)</h2>
             <p className="text-sm leading-relaxed text-[#B3BDB8]">
               Hosts who sign in with Spotify store their Spotify user ID, display name, and
-              encrypted OAuth tokens so WrappedButVibed can import playlists, export Team Wrapped
-              playlists, and play full tracks in the browser via the Spotify Web Playback SDK.
+              encrypted OAuth tokens so WrappedButVibed can export Team Wrapped playlists and play
+              full tracks in the browser via the Spotify Web Playback SDK.
             </p>
             <p className="text-sm leading-relaxed text-[#B3BDB8]">
               Stored session tokens are deleted immediately when you click{' '}
@@ -132,9 +132,8 @@ export function PrivacyPage() {
           <section className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 space-y-2.5">
             <h2 className="text-lg font-bold">Wrapped Submissions</h2>
             <p className="text-sm leading-relaxed text-[#B3BDB8]">
-              Contestant nicknames and submitted Wrapped stats (via the intake form or CSV/Excel
-              import) are stored privately in the application database and are never committed to
-              GitHub.
+              Contestant nicknames and submitted Wrapped stats are stored privately in the
+              application database and are never committed to GitHub.
             </p>
             <p className="text-sm leading-relaxed text-[#B3BDB8]">
               Submissions are visible only to the quiz host, and in aggregated form on Team Wrapped
@@ -165,7 +164,7 @@ export function PrivacyPage() {
             <li>
               <strong className="text-[#F5F7F5]">Spotify Web API:</strong> used to match submitted
               song, artist, and album names to catalog tracks, fetch album artwork, and (for
-              connected Spotify hosts) handle playback and playlists.
+              connected Spotify hosts) handle playback and Team Wrapped playlist export.
             </li>
             <li>
               <strong className="text-[#F5F7F5]">Apple iTunes Search API:</strong> used to resolve

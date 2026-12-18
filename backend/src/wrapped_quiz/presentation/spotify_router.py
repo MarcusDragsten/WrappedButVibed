@@ -15,41 +15,6 @@ from wrapped_quiz.presentation.schemas import TrackRefSchema
 router = APIRouter(tags=["spotify"])
 
 
-def _require_spotify_token(host: HostPrincipal) -> str:
-    if not host.spotify_access_token:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Spotify is not connected for this host session.",
-        )
-    return host.spotify_access_token
-
-
-@router.get("/api/spotify/playlists")
-async def list_playlists(
-    host: HostPrincipal = Depends(require_host),
-    spotify: SpotifyClient = Depends(get_spotify_client),
-) -> list[dict]:
-    token = _require_spotify_token(host)
-    try:
-        return await spotify.list_user_playlists(token)
-    except SpotifyAPIError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-
-
-@router.get("/api/spotify/playlists/{playlist_id}/items", response_model=list[TrackRefSchema])
-async def get_playlist_items(
-    playlist_id: str,
-    host: HostPrincipal = Depends(require_host),
-    spotify: SpotifyClient = Depends(get_spotify_client),
-) -> list[TrackRefSchema]:
-    token = _require_spotify_token(host)
-    try:
-        tracks = await spotify.get_playlist_items(token, playlist_id)
-        return [TrackRefSchema.from_domain(t) for t in tracks]
-    except SpotifyAPIError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-
-
 @router.get("/api/spotify/search", response_model=list[TrackRefSchema])
 async def search_tracks(
     q: str = Query(min_length=1, max_length=120),

@@ -23,7 +23,7 @@ Defined in `src/App.tsx`:
 | `/submit/:token` | `IntakePage` | Contestants | Mobile-first Spotify Wrapped 2026 stats submission form |
 | `/wrapped/:token` | `SharedTeamWrappedPage` | Everyone | Public read-only Team Wrapped view when host enables sharing |
 | `/host` | `HostDashboardPage` | Host | Spotify OAuth / dev passphrase login and quiz management |
-| `/host/quizzes/:quizId` | `QuizStudioPage` | Host | Intake link/QR, CSV/XLSX import, copy submissions across quizzes, Data Check audit/unify, question generator & editor, scoring config |
+| `/host/quizzes/:quizId` | `QuizStudioPage` | Host | Intake link/QR, copy submissions across quizzes, Data Check audit/unify, question generator & editor, scoring config |
 | `/host/quizzes/:quizId/wrapped` | `TeamWrappedPage` | Host | Team Wrapped analytics, share-link toggle, Office Mixtape resolver, private Spotify playlist export |
 | `/host/game/:pin` | `HostGamePage` | Big Screen | Projector-legible live game stage, Spotify player deck, countdown SFX, reveal charts, leaderboard, podium |
 | `/join`, `/join/:pin` | `PlayerPage` | Contestants | Mobile controller with `sessionStorage` reconnect, 2×2 color+shape pads, numeric guess input, live score/rank |
