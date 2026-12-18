@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Protocol
 
 from wrapped_quiz.domain.entities import Question, Quiz, TrackRef, WrappedSubmission
@@ -43,3 +44,21 @@ class SpotifyPort(Protocol):
     async def search_tracks(
         self, access_token: str, query: str, limit: int = 10
     ) -> list[TrackRef]: ...
+
+
+class LiveGameRoomRepository(Protocol):
+    async def upsert(
+        self,
+        *,
+        pin: str,
+        quiz_id: str,
+        host_id: str,
+        state_json: dict[str, Any],
+        expires_at: datetime,
+    ) -> None: ...
+    async def get(self, pin: str, *, now: datetime | None = None) -> dict[str, Any] | None: ...
+    async def list_active(self, *, now: datetime | None = None) -> list[dict[str, Any]]: ...
+    async def delete(self, pin: str) -> None: ...
+    async def delete_by_quiz(self, quiz_id: str) -> None: ...
+    async def delete_by_host(self, host_id: str) -> None: ...
+    async def prune_expired(self, *, now: datetime | None = None) -> int: ...

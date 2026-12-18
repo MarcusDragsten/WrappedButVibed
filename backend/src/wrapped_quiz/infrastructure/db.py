@@ -121,6 +121,18 @@ class QuestionORM(Base):
     extra_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
+class LiveGameRoomORM(Base):
+    __tablename__ = "live_game_rooms"
+
+    pin: Mapped[str] = mapped_column(String(16), primary_key=True)
+    quiz_id: Mapped[str] = mapped_column(String(64), index=True)
+    host_id: Mapped[str] = mapped_column(String(128), index=True)
+    state_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 def _apply_additive_migrations(sync_conn: Connection) -> None:
     inspector = inspect(sync_conn)
     table_names = set(inspector.get_table_names())

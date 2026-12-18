@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { CheckCircle2, Crown, Disc3, Trophy, WifiOff, XCircle } from 'lucide-react';
-import { api, wsUrl } from '../api/client';
+import { api, HttpError, wsUrl } from '../api/client';
 import { AnswerShape, PAD_THEMES } from '../components/AnswerShape';
 import type { LiveGameState } from '../types/models';
 import {
@@ -11,6 +11,7 @@ import {
 } from '../utils/profileClues';
 import {
   getReconnectDelayMs,
+  isTerminalHttpStatus,
   isTerminalWsCloseCode,
   WS_PING_INTERVAL_MS,
 } from '../utils/wsReconnect';
@@ -42,19 +43,33 @@ export function PlayerPage() {
     const saved = sessionStorage.getItem(`wbv_player_${clean}`);
     if (!saved) return;
     let cancelled = false;
+    const controller = new AbortController();
     api
-      .joinGame(clean, '', saved)
+      .joinGame(clean, '', saved, {
+        signal: controller.signal,
+        onWakeupRetry: () => {
+          if (!cancelled) setConnectionStatus('reconnecting');
+        },
+      })
       .then((res) => {
         if (cancelled) return;
+        setConnectionStatus('connected');
         setJoinedPin(res.pin);
         setReconnectToken(res.reconnect_token);
       })
-      .catch(() => {
+      .catch((err) => {
         if (cancelled) return;
-        sessionStorage.removeItem(`wbv_player_${clean}`);
+        setConnectionStatus('connected');
+        // Only drop the saved token on definitive 4xx errors; preserve it across 502/503 cold starts.
+        if (err instanceof HttpError && isTerminalHttpStatus(err.status)) {
+          sessionStorage.removeItem(`wbv_player_${clean}`);
+        } else if (err instanceof Error && err.name !== 'AbortError') {
+          setError(err.message);
+        }
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [paramPin, joinedPin, reconnectToken]);
 

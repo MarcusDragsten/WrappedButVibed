@@ -32,7 +32,7 @@ async def create_game(
     try:
         quiz = await service.get_quiz_for_host(body.quiz_id, host.host_id)
         questions = await service.list_questions(body.quiz_id, host.host_id)
-        room = games.create_room(quiz, questions)
+        room = await games.create_and_save_room(quiz, questions)
         return {
             "pin": room.pin,
             "host_token": room.host_token,
@@ -52,7 +52,7 @@ async def get_game_info(
     pin: str,
     games: GameManager = Depends(get_game_manager),
 ) -> dict:
-    room = games.get_room(pin)
+    room = await games.load_room(pin)
     if room is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game PIN not found.")
     return {
@@ -71,7 +71,7 @@ async def get_game_question_preview(
     games: GameManager = Depends(get_game_manager),
     previews: AudioPreviewResolver = Depends(get_audio_preview_resolver),
 ) -> dict[str, str | None]:
-    room = games.get_room(pin)
+    room = await games.load_room(pin)
     if room is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game PIN not found.")
     if room.quiz.host_id != host.host_id:
@@ -96,7 +96,7 @@ async def join_game(
     games: GameManager = Depends(get_game_manager),
     hub: WebSocketHub = Depends(get_ws_hub),
 ) -> dict:
-    room = games.get_room(pin)
+    room = await games.load_room(pin)
     if room is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game PIN not found.")
     try:
@@ -104,6 +104,7 @@ async def join_game(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    await games.save_room(room)
     await hub.broadcast_state(room)
     return {
         "pin": room.pin,
@@ -121,7 +122,7 @@ async def host_ws(
 ) -> None:
     games: GameManager = websocket.app.state.game_manager
     hub: WebSocketHub = websocket.app.state.ws_hub
-    room = games.get_room(pin)
+    room = await games.load_room(pin)
     if room is None or not secrets.compare_digest(room.host_token, token):
         await websocket.close(code=4401)
         return
@@ -142,21 +143,29 @@ async def host_ws(
             if msg_type == "ping":
                 await websocket.send_json({"type": "pong"})
             elif msg_type == "advance":
+                if games.get_room(room.pin) is not room:
+                    await websocket.close(code=4404)
+                    break
                 try:
                     room.advance_phase()
                 except ValueError as exc:
                     await websocket.send_json({"type": "error", "message": str(exc)})
                     continue
+                await games.save_room(room)
                 await hub.broadcast_state(room)
             elif msg_type == "reveal_next_clue":
+                if games.get_room(room.pin) is not room:
+                    await websocket.close(code=4404)
+                    break
                 try:
                     room.reveal_next_clue()
                 except ValueError as exc:
                     await websocket.send_json({"type": "error", "message": str(exc)})
                     continue
+                await games.save_room(room)
                 await hub.broadcast_state(room)
             elif msg_type == "end_game":
-                games.close_room(room.pin)
+                await games.delete_room(room.pin)
                 await websocket.send_json({"type": "closed"})
                 break
     except (WebSocketDisconnect, RuntimeError, OSError):
@@ -173,7 +182,7 @@ async def player_ws(
 ) -> None:
     games: GameManager = websocket.app.state.game_manager
     hub: WebSocketHub = websocket.app.state.ws_hub
-    room = games.get_room(pin)
+    room = await games.load_room(pin)
     if room is None:
         await websocket.close(code=4404)
         return
@@ -203,6 +212,9 @@ async def player_ws(
             if msg_type == "ping":
                 await websocket.send_json({"type": "pong"})
             elif msg_type == "answer":
+                if games.get_room(room.pin) is not room:
+                    await websocket.close(code=4404)
+                    break
                 try:
                     room.submit_answer(
                         player.id,
@@ -212,6 +224,7 @@ async def player_ws(
                 except ValueError as exc:
                     await websocket.send_json({"type": "error", "message": str(exc)})
                     continue
+                await games.save_room(room)
                 await hub.broadcast_state(room)
     except (WebSocketDisconnect, RuntimeError, OSError):
         pass

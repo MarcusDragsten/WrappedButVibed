@@ -29,7 +29,9 @@ import {
 import { computeUnlockedClueStage } from '../utils/profileClues';
 import {
   getReconnectDelayMs,
+  HOST_KEEPALIVE_INTERVAL_MS,
   isTerminalWsCloseCode,
+  startHostKeepalive,
   WS_PING_INTERVAL_MS,
 } from '../utils/wsReconnect';
 
@@ -129,6 +131,12 @@ export function HostGamePage() {
     let pingTimer: number | null = null;
     let activeWs: WebSocket | null = null;
 
+    // Periodic HTTP ping keeps free-tier hosting from spinning down during an active quiz.
+    const stopKeepalive = startHostKeepalive(
+      () => fetch('/api/health', { cache: 'no-store' }),
+      HOST_KEEPALIVE_INTERVAL_MS
+    );
+
     const clearReconnectTimer = () => {
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer);
@@ -208,6 +216,8 @@ export function HostGamePage() {
           setWsError(msg.message);
         } else if (msg.type === 'closed') {
           disposed = true;
+          stopKeepalive();
+          sessionStorage.removeItem(`wbv_host_${cleanPin}`);
           clearReconnectTimer();
           clearPingTimer();
         }
@@ -226,6 +236,7 @@ export function HostGamePage() {
           wsRef.current = null;
         }
         if (isTerminalWsCloseCode(ev.code)) {
+          stopKeepalive();
           setConnectionStatus('connected');
           setState(null);
           setWsError(
@@ -266,6 +277,7 @@ export function HostGamePage() {
     return () => {
       disposed = true;
       reconnectNowRef.current = null;
+      stopKeepalive();
       clearReconnectTimer();
       clearPingTimer();
       window.removeEventListener('online', onOnline);

@@ -12,6 +12,7 @@ from wrapped_quiz.application.game_service import GameManager
 from wrapped_quiz.infrastructure.audio_preview import AudioPreviewResolver
 from wrapped_quiz.infrastructure.config import Settings, get_settings
 from wrapped_quiz.infrastructure.db import Database
+from wrapped_quiz.infrastructure.repositories import SqlLiveGameRoomRepository
 from wrapped_quiz.infrastructure.security import SlidingWindowRateLimiter, TokenCipher
 from wrapped_quiz.infrastructure.spotify import SpotifyClient
 from wrapped_quiz.infrastructure.ws_hub import WebSocketHub
@@ -34,6 +35,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await app.state.db.create_tables()
+        await app.state.game_manager.warm_load()
         try:
             yield
         finally:
@@ -53,7 +55,9 @@ def create_app(
     )
     app.state.audio_preview = audio_preview_resolver or AudioPreviewResolver()
     app.state.auth_rate_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=900)
-    app.state.game_manager = GameManager()
+    app.state.game_manager = GameManager(
+        repository=SqlLiveGameRoomRepository(app.state.db.session_factory)
+    )
     app.state.ws_hub = WebSocketHub()
 
     allowed_origins = {
