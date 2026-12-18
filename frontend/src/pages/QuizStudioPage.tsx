@@ -1,4 +1,13 @@
-import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ChangeEvent,
+  FormEvent,
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -8,6 +17,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Compass,
   Copy,
   CopyPlus,
   Crown,
@@ -32,11 +42,25 @@ import { api } from '../api/client';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { CopySubmissionsModal } from '../components/CopySubmissionsModal';
 import { QrCodeBox } from '../components/QrCodeBox';
+import { QuizStudioTour } from '../components/QuizStudioTour';
 import { SpotifyTrackPicker } from '../components/SpotifyTrackPicker';
 import { SubmissionAuditPanel } from '../components/SubmissionAuditPanel';
 import { usePreviewAudioPlayer } from '../hooks/usePreviewAudioPlayer';
 import { useSpotifyPlayer } from '../hooks/useSpotifyPlayer';
 import { formatCopySubmissionsNotice } from '../utils/copySubmissions';
+import {
+  createInitialTourState,
+  createQuizStudioTourDemo,
+  exitTour,
+  getCurrentTourStep,
+  goToTourStep,
+  markQuizStudioTourSeen,
+  nextTourStep,
+  prevTourStep,
+  shouldAutoStartQuizStudioTour,
+  startTour,
+  type TourState,
+} from '../utils/quizStudioTour';
 import {
   clampCueSeconds,
   CUE_OFFSET_PRESETS_SEC,
@@ -177,7 +201,7 @@ export function QuizStudioPage() {
   const [auth, setAuth] = useState<AuthState | null>(null);
   const [quiz, setQuiz] = useState<Quiz | null>(null);
   const [otherQuizzes, setOtherQuizzes] = useState<Quiz[]>([]);
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [realSubmissions, setSubmissions] = useState<Submission[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [playlists, setPlaylists] = useState<SpotifyPlaylist[]>([]);
   const [tab, setTab] = useState<'data' | 'questions' | 'scoring'>('data');
@@ -232,7 +256,7 @@ export function QuizStudioPage() {
 
   // Submission inspect/edit & spoiler shield state
   const [submissionInspect, setSubmissionInspect] = useState(createInitialSubmissionInspectState);
-  const { shielded: submissionsShielded, expandedSubIds, editingSubId } = submissionInspect;
+  const { expandedSubIds, editingSubId } = submissionInspect;
 
   // Data check & Spotify verify state
   const [auditOpen, setAuditOpen] = useState(false);
@@ -276,6 +300,18 @@ export function QuizStudioPage() {
   const [pendingAction, setPendingAction] = useState<PendingDestructiveAction | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
+  // Interactive first-timer tour state (100% client-side demo overlay)
+  const [tourState, setTourState] = useState<TourState>(createInitialTourState);
+  const tourAutoCheckedRef = useRef(false);
+  const tourActive = tourState.active;
+  const activeTourStep = getCurrentTourStep(tourState);
+  const tourDemo = useMemo(
+    () => createQuizStudioTourDemo(quiz?.id ?? (quizId || 'demo-quiz')),
+    [quiz?.id, quizId]
+  );
+  const submissions = tourActive ? tourDemo.submissions : realSubmissions;
+  const submissionsShielded = tourActive ? false : submissionInspect.shielded;
+
   const loadAll = useCallback(async () => {
     const [me, qz, allQuizzes, subs, qs] = await Promise.all([
       api.getAuthMe(),
@@ -301,10 +337,10 @@ export function QuizStudioPage() {
   }, [loadAll]);
 
   useEffect(() => {
-    if (!maxGenEdited.current && submissions.length > 0) {
-      setMaxGen(Math.min(60, Math.max(15, submissions.length)));
+    if (!maxGenEdited.current && realSubmissions.length > 0) {
+      setMaxGen(Math.min(60, Math.max(15, realSubmissions.length)));
     }
-  }, [submissions.length]);
+  }, [realSubmissions.length]);
 
   const stopTrackPreview = useCallback(() => {
     previewReqIdRef.current += 1;
@@ -410,17 +446,70 @@ export function QuizStudioPage() {
     };
   }, [draft, busy, pickerOpen, closeQuestionEditor]);
 
-  const intakeUrl = quiz ? `${window.location.origin}/submit/${quiz.intake_token}` : '';
+  useEffect(() => {
+    if (!quiz || !scoring || tourAutoCheckedRef.current) return;
+    tourAutoCheckedRef.current = true;
+    if (shouldAutoStartQuizStudioTour()) {
+      setTourState(startTour(tab));
+    }
+  }, [quiz, scoring, tab]);
+
+  useEffect(() => {
+    if (activeTourStep && tab !== activeTourStep.tab) {
+      setTab(activeTourStep.tab);
+    }
+  }, [activeTourStep, tab]);
+
+  const handleStartTour = useCallback(() => {
+    closeMixInfo();
+    setCopyModalOpen(false);
+    setPendingAction(null);
+    closeQuestionEditor();
+    activeAuditRunRef.current += 1;
+    setAuditOpen(false);
+    setAuditing(false);
+    setAuditSpotifyProgress(null);
+    setTourState(startTour(tab));
+  }, [closeMixInfo, closeQuestionEditor, tab]);
+
+  const handleExitTour = useCallback(() => {
+    const { state, restoreTab } = exitTour(tourState);
+    setTourState(state);
+    markQuizStudioTourSeen();
+    setTab(restoreTab);
+  }, [tourState]);
+
+  const handleNextTourStep = useCallback(() => {
+    const { state, completed } = nextTourStep(tourState);
+    setTourState(state);
+    if (completed) {
+      markQuizStudioTourSeen();
+      setTab(state.returnTab);
+    }
+  }, [tourState]);
+
+  const handlePrevTourStep = useCallback(() => {
+    setTourState((prev) => prevTourStep(prev));
+  }, []);
+
+  const handleJumpTourStep = useCallback((index: number) => {
+    setTourState((prev) => goToTourStep(prev, index));
+  }, []);
+
+  const displayIntakeToken = tourActive
+    ? tourDemo.quiz.intake_token
+    : (quiz?.intake_token ?? '');
+  const intakeUrl = quiz ? `${window.location.origin}/submit/${displayIntakeToken}` : '';
 
   async function copyIntakeLink() {
-    if (!intakeUrl) return;
+    if (!intakeUrl || tourActive) return;
     await navigator.clipboard.writeText(intakeUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }
 
   async function toggleIntakeOpen() {
-    if (!quiz) return;
+    if (!quiz || tourActive) return;
     const updated = await api.updateQuiz(quiz.id, { submissions_open: !quiz.submissions_open });
     setQuiz(updated);
   }
@@ -432,7 +521,7 @@ export function QuizStudioPage() {
   }, []);
 
   async function handleConfirmDestructiveAction() {
-    if (!quiz || !pendingAction) return;
+    if (!quiz || !pendingAction || tourActive) return;
     setError('');
     setConfirmBusy(true);
     try {
@@ -492,7 +581,7 @@ export function QuizStudioPage() {
   }
 
   async function handleRunAudit() {
-    if (!quiz) return;
+    if (!quiz || tourActive) return;
     const myRun = activeAuditRunRef.current + 1;
     activeAuditRunRef.current = myRun;
     const isCancelled = () => activeAuditRunRef.current !== myRun;
@@ -654,7 +743,7 @@ export function QuizStudioPage() {
   }
 
   async function handleGenerate() {
-    if (!quiz) return;
+    if (!quiz || tourActive) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -793,7 +882,7 @@ export function QuizStudioPage() {
 
   async function saveScoring(e: FormEvent) {
     e.preventDefault();
-    if (!quiz || !scoring) return;
+    if (!quiz || !scoring || tourActive) return;
     setError('');
     setBusy(true);
     try {
@@ -808,7 +897,7 @@ export function QuizStudioPage() {
   }
 
   async function launchGame() {
-    if (!quiz) return;
+    if (!quiz || tourActive) return;
     setError('');
     try {
       const game = await api.createGame(quiz.id);
@@ -827,8 +916,16 @@ export function QuizStudioPage() {
     );
   }
 
+  const displayTitle = tourActive ? tourDemo.quiz.title : quiz.title;
+  const displaySubmissionsOpen = tourActive
+    ? tourDemo.quiz.submissions_open
+    : quiz.submissions_open;
+  const displayQuestions = tourActive ? tourDemo.questions : questions;
+  const displayScoring = tourActive ? tourDemo.scoring : scoring;
+  const displayTitleInput = tourActive ? tourDemo.quiz.title : titleInput;
+
   const memberCounts = new Map<string, number>();
-  for (const q of questions) {
+  for (const q of displayQuestions) {
     if (q.subject_nickname) {
       memberCounts.set(q.subject_nickname, (memberCounts.get(q.subject_nickname) ?? 0) + 1);
     }
@@ -837,7 +934,7 @@ export function QuizStudioPage() {
   const coveredMembers = uniqueMembers.filter((nick) => (memberCounts.get(nick) ?? 0) > 0);
   const uncoveredMembers = uniqueMembers.filter((nick) => (memberCounts.get(nick) ?? 0) === 0);
   const allCovered = uniqueMembers.length > 0 && uncoveredMembers.length === 0;
-  const songQuestions = questions.filter(isSongPlaybackQuestion);
+  const songQuestions = displayQuestions.filter(isSongPlaybackQuestion);
   const matchedSongCount = songQuestions.filter((q) => Boolean(q.track)).length;
   const missingSongCount = songQuestions.length - matchedSongCount;
   const selectedPlaylist = playlists.find((pl) => pl.id === genPlaylistId) ?? null;
@@ -856,11 +953,20 @@ export function QuizStudioPage() {
             </Link>
             <div className="flex items-center gap-2">
               <Disc3 className="h-5 w-5 text-[#1ED760]" aria-hidden="true" />
-              <h1 className="text-xl font-bold">{quiz.title}</h1>
+              <h1 className="text-xl font-bold">{displayTitle}</h1>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleStartTour}
+              aria-label="Start interactive Quiz Studio tour"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2A3137] bg-[#1D2226] px-3.5 py-2.5 text-sm font-medium text-[#B3BDB8] hover:border-[#1ED760]/60 hover:text-[#F5F7F5]"
+            >
+              <Compass className="h-4 w-4 text-[#1ED760]" aria-hidden="true" />
+              Quick Tour
+            </button>
             {submissions.length > 0 ? (
               <Link
                 to={`/host/quizzes/${quiz.id}/wrapped`}
@@ -882,11 +988,11 @@ export function QuizStudioPage() {
             <button
               type="button"
               onClick={launchGame}
-              disabled={questions.length === 0}
+              disabled={displayQuestions.length === 0}
               className="inline-flex items-center gap-2 rounded-lg bg-[#1ED760] px-5 py-2.5 text-sm font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-40"
             >
               <Play className="h-4 w-4" aria-hidden="true" />
-              Launch Big Screen ({questions.length} Qs)
+              Launch Big Screen ({displayQuestions.length} Qs)
             </button>
           </div>
         </div>
@@ -895,7 +1001,7 @@ export function QuizStudioPage() {
           {(
             [
               ['data', `1. Contestant Data (${submissions.length})`],
-              ['questions', `2. Quiz Questions (${questions.length})`],
+              ['questions', `2. Quiz Questions (${displayQuestions.length})`],
               ['scoring', '3. Scoring & Settings'],
             ] as const
           ).map(([id, label]) => (
@@ -916,12 +1022,12 @@ export function QuizStudioPage() {
       </header>
 
       <main className="mx-auto max-w-6xl px-6 py-8 space-y-6">
-        {error && (
+        {!tourActive && error && (
           <div role="alert" className="rounded-lg border border-[#E84545] bg-[#14171A] p-4 text-sm text-[#E84545]">
             {error}
           </div>
         )}
-        {notice && (
+        {!tourActive && notice && (
           <div className="rounded-lg border border-[#1ED760] bg-[#14171A] p-4 text-sm text-[#1ED760]">
             {notice}
           </div>
@@ -929,7 +1035,10 @@ export function QuizStudioPage() {
 
         {tab === 'data' && (
           <div className="space-y-8">
-            <section className="grid gap-8 rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 lg:grid-cols-12">
+            <section
+              data-tour="intake"
+              className="grid gap-8 rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 lg:grid-cols-12"
+            >
               <div className="space-y-4 lg:col-span-8">
                 <h2 className="text-2xl font-bold">Share Wrapped 2026 Intake Link</h2>
                 <p className="text-sm text-[#B3BDB8]">
@@ -956,7 +1065,7 @@ export function QuizStudioPage() {
                     onClick={toggleIntakeOpen}
                     className="rounded-lg border border-[#3D474F] bg-[#1D2226] px-4 py-2.5 text-sm font-semibold hover:border-[#F5B82E]"
                   >
-                    {quiz.submissions_open ? 'Close Intake' : 'Re-open Intake'}
+                    {displaySubmissionsOpen ? 'Close Intake' : 'Re-open Intake'}
                   </button>
                 </div>
               </div>
@@ -986,7 +1095,7 @@ export function QuizStudioPage() {
                 </label>
               </div>
 
-              {preview && (
+              {!tourActive && preview && (
                 <div className="space-y-4 border-t border-[#2A3137] pt-4">
                   <p className="text-sm font-semibold text-[#1ED760]">
                     Detected {preview.total_rows} row(s) and {preview.headers.length} column(s). Map
@@ -1030,7 +1139,7 @@ export function QuizStudioPage() {
                 </div>
               )}
 
-              {importErrors.length > 0 && (
+              {!tourActive && importErrors.length > 0 && (
                 <div className="rounded-lg border border-[#F5B82E] bg-[#0B0D0E] p-4 text-sm space-y-1">
                   <p className="font-semibold text-[#F5B82E]">
                     {importErrors.length} row(s) skipped due to validation errors:
@@ -1113,6 +1222,7 @@ export function QuizStudioPage() {
               </div>
 
               <div
+                data-tour="generate"
                 aria-label="Quiz generation controls"
                 className="rounded-xl border border-[#2A3137] bg-[#0B0D0E]/80 p-4 space-y-3"
               >
@@ -1286,6 +1396,7 @@ export function QuizStudioPage() {
                   <div className="flex flex-col gap-2.5 border-t border-[#2A3137] pt-3 sm:flex-row sm:flex-wrap sm:items-center lg:shrink-0 lg:border-t-0 lg:pt-0">
                     <button
                       type="button"
+                      data-tour="validate"
                       onClick={handleRunAudit}
                       disabled={auditing || submissions.length === 0}
                       className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-[#3D474F] bg-[#1D2226] px-4 py-2 text-sm font-semibold whitespace-nowrap text-[#F5F7F5] hover:border-[#1ED760] disabled:opacity-40 sm:w-auto"
@@ -1293,7 +1404,9 @@ export function QuizStudioPage() {
                       <SearchCheck className="h-4 w-4 shrink-0 text-[#1ED760]" aria-hidden="true" />
                       {auditing
                         ? 'Checking...'
-                        : auth?.host?.spotify_catalog_available || auth?.host?.spotify_connected
+                        : tourActive ||
+                            auth?.host?.spotify_catalog_available ||
+                            auth?.host?.spotify_connected
                           ? 'Check Data & Spotify'
                           : 'Check Data'}
                     </button>
@@ -1356,7 +1469,7 @@ export function QuizStudioPage() {
                 )}
               </div>
 
-              {auditOpen && (
+              {!tourActive && auditOpen && (
                 <SubmissionAuditPanel
                   report={auditReport}
                   runId={auditRunId}
@@ -1395,7 +1508,8 @@ export function QuizStudioPage() {
                     </thead>
                     <tbody className="divide-y divide-[#2A3137]">
                       {submissions.map((s) => {
-                        const isExpanded = !submissionsShielded && Boolean(expandedSubIds[s.id]);
+                        const isExpanded =
+                          !tourActive && !submissionsShielded && Boolean(expandedSubIds[s.id]);
                         const panelId = `sub-details-${s.id}`;
                         return (
                           <Fragment key={s.id}>
@@ -1550,7 +1664,7 @@ export function QuizStudioPage() {
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex flex-wrap items-center gap-3">
-                <h2 className="text-2xl font-bold">Question Deck ({questions.length})</h2>
+                <h2 className="text-2xl font-bold">Question Deck ({displayQuestions.length})</h2>
                 {songQuestions.length > 0 &&
                   (missingSongCount > 0 ? (
                     <span className="inline-flex items-center gap-1.5 rounded border border-[#F5B82E]/60 bg-[#F5B82E]/15 px-2.5 py-1 text-xs font-semibold text-[#F5B82E]">
@@ -1656,20 +1770,24 @@ export function QuizStudioPage() {
               </section>
             )}
 
-            {questions.length === 0 ? (
-              <div className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-8 text-center text-sm text-[#B3BDB8]">
+            {displayQuestions.length === 0 ? (
+              <div
+                data-tour="questions"
+                className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-8 text-center text-sm text-[#B3BDB8]"
+              >
                 No questions yet. Add contestant submissions and click <strong>Generate Quiz</strong>,
                 or create custom questions above.
               </div>
             ) : (
               <div className="divide-y divide-[#2A3137] rounded-2xl border border-[#2A3137] bg-[#14171A]">
-                {questions.map((q, idx) => {
+                {displayQuestions.map((q, idx) => {
                   const isSongQ = isSongPlaybackQuestion(q);
                   const missingSong = !q.track && isSongQ;
                   const expectedSong = missingSong ? extractExpectedSong(q) : null;
                   return (
                     <div
                       key={q.id}
+                      data-tour={idx === 0 ? 'questions' : undefined}
                       className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"
                     >
                       <div className="space-y-1.5">
@@ -1744,7 +1862,7 @@ export function QuizStudioPage() {
                         <button
                           type="button"
                           onClick={() => moveQuestion(idx, 1)}
-                          disabled={idx === questions.length - 1}
+                          disabled={idx === displayQuestions.length - 1}
                           aria-label="Move question down"
                           className="rounded-lg border border-[#2A3137] p-2 text-[#B3BDB8] hover:border-[#3D474F] disabled:opacity-30"
                         >
@@ -1778,6 +1896,7 @@ export function QuizStudioPage() {
 
         {tab === 'scoring' && (
           <form
+            data-tour="scoring"
             onSubmit={saveScoring}
             className="max-w-2xl rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 space-y-6"
           >
@@ -1789,7 +1908,7 @@ export function QuizStudioPage() {
               <input
                 id="s-title"
                 required
-                value={titleInput}
+                value={displayTitleInput}
                 onChange={(e) => setTitleInput(e.target.value)}
                 className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-4 py-2.5 text-base text-[#F5F7F5]"
               />
@@ -1799,7 +1918,7 @@ export function QuizStudioPage() {
               <label className="flex items-center gap-3 text-sm font-medium">
                 <input
                   type="checkbox"
-                  checked={scoring.timer_enabled}
+                  checked={displayScoring.timer_enabled}
                   onChange={(e) => setScoring({ ...scoring, timer_enabled: e.target.checked })}
                   className="h-4 w-4 accent-[#1ED760]"
                 />
@@ -1808,7 +1927,7 @@ export function QuizStudioPage() {
               <label className="flex items-center gap-3 text-sm font-medium">
                 <input
                   type="checkbox"
-                  checked={scoring.speed_bonus_enabled}
+                  checked={displayScoring.speed_bonus_enabled}
                   onChange={(e) =>
                     setScoring({ ...scoring, speed_bonus_enabled: e.target.checked })
                   }
@@ -1828,7 +1947,7 @@ export function QuizStudioPage() {
                   type="number"
                   min={5}
                   max={120}
-                  value={scoring.default_timer_seconds}
+                  value={displayScoring.default_timer_seconds}
                   onChange={(e) =>
                     setScoring({ ...scoring, default_timer_seconds: Number(e.target.value) || 30 })
                   }
@@ -1845,7 +1964,7 @@ export function QuizStudioPage() {
                   min={100}
                   max={10000}
                   step={100}
-                  value={scoring.base_points}
+                  value={displayScoring.base_points}
                   onChange={(e) =>
                     setScoring({ ...scoring, base_points: Number(e.target.value) || 1000 })
                   }
@@ -1862,7 +1981,7 @@ export function QuizStudioPage() {
                   min={0}
                   max={5000}
                   step={50}
-                  value={scoring.max_speed_bonus}
+                  value={displayScoring.max_speed_bonus}
                   onChange={(e) =>
                     setScoring({ ...scoring, max_speed_bonus: Number(e.target.value) || 0 })
                   }
@@ -1879,7 +1998,7 @@ export function QuizStudioPage() {
                   step={0.05}
                   min={0.05}
                   max={1}
-                  value={scoring.numeric_tolerance_pct}
+                  value={displayScoring.numeric_tolerance_pct}
                   onChange={(e) =>
                     setScoring({
                       ...scoring,
@@ -2357,7 +2476,7 @@ export function QuizStudioPage() {
       <CopySubmissionsModal
         open={copyModalOpen}
         targetQuizId={quiz.id}
-        targetSubmissions={submissions}
+        targetSubmissions={realSubmissions}
         otherQuizzes={otherQuizzes}
         onClose={() => setCopyModalOpen(false)}
         onCopied={handleSubmissionsCopied}
@@ -2397,6 +2516,16 @@ export function QuizStudioPage() {
         busy={confirmBusy}
         onConfirm={handleConfirmDestructiveAction}
         onCancel={() => setPendingAction(null)}
+      />
+
+      <QuizStudioTour
+        open={tourActive}
+        stepIndex={tourState.stepIndex}
+        step={activeTourStep}
+        onNext={handleNextTourStep}
+        onPrev={handlePrevTourStep}
+        onJump={handleJumpTourStep}
+        onExit={handleExitTour}
       />
     </div>
   );
