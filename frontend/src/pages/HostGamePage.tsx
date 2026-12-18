@@ -63,7 +63,9 @@ export function HostGamePage() {
   const {
     status: spotifyStatus,
     deviceId: spotifyDeviceId,
+    isPlayPending: spotifyIsPlayPending,
     activate: spotifyActivate,
+    reconnect: spotifyReconnect,
     playTrack: spotifyPlayTrack,
     pause: spotifyPause,
     unlockAudio: spotifyUnlockAudio,
@@ -393,23 +395,27 @@ export function HostGamePage() {
 
   // Auto-cue linked Spotify track when a question goes live; pause cleanly on the next intro
   useEffect(() => {
-    if (spotifyStatus !== 'ready' || !spotifyDeviceId) {
-      // Allow a fresh auto-play attempt if the host activates or reconnects mid-round.
-      lastPlayedRef.current = '';
-      return;
-    }
     const q = state?.question;
-    if (state?.phase === 'QUESTION_ACTIVE' && q?.track) {
-      const key = `${q.id}:${q.track.uri}:${spotifyDeviceId}`;
-      if (lastPlayedRef.current !== key) {
-        lastPlayedRef.current = key;
-        void spotifyPlayTrack(q.track.uri, q.track.start_ms, spotifyDeviceId);
-      }
-    } else if (state?.phase === 'QUESTION_INTRO') {
+    if (spotifyStatus === 'idle' || spotifyStatus === 'error') {
+      // Allow a fresh auto-play attempt once the host activates or recovers mid-round.
+      lastPlayedRef.current = '';
+    }
+    if (state?.phase === 'QUESTION_INTRO') {
       const introKey = q ? q.id : String(state.question_index);
       if (pausedIntroKeyRef.current !== introKey) {
         pausedIntroKeyRef.current = introKey;
         void spotifyPause();
+      }
+      return;
+    }
+    if (spotifyStatus !== 'ready' || !spotifyDeviceId || spotifyIsPlayPending) {
+      return;
+    }
+    if (state?.phase === 'QUESTION_ACTIVE' && q?.track) {
+      const key = `${q.id}:${q.track.uri}`;
+      if (lastPlayedRef.current !== key) {
+        lastPlayedRef.current = key;
+        void spotifyPlayTrack(q.track.uri, q.track.start_ms, spotifyDeviceId);
       }
     }
   }, [
@@ -418,9 +424,15 @@ export function HostGamePage() {
     state?.question_index,
     spotifyStatus,
     spotifyDeviceId,
+    spotifyIsPlayPending,
     spotifyPlayTrack,
     spotifyPause,
   ]);
+
+  const handleReconnectSpotify = useCallback(() => {
+    lastPlayedRef.current = '';
+    void spotifyReconnect();
+  }, [spotifyReconnect]);
 
   const handleCueTrack = useCallback(
     async (uri: string, startMs: number) => {
@@ -890,7 +902,7 @@ export function HostGamePage() {
         isPaused={spotify.isPaused}
         volume={spotify.volume}
         onActivate={spotify.activate}
-        onReconnect={spotify.reconnect}
+        onReconnect={handleReconnectSpotify}
         onPlayTrack={handleCueTrack}
         onTogglePlay={() => {
           spotify.unlockAudio();
