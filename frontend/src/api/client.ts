@@ -1,5 +1,7 @@
 import type {
   AuthState,
+  CopySubmissionsPayload,
+  CopySubmissionsResponse,
   CreateTeamPlaylistResponse,
   ImportPreview,
   Question,
@@ -224,6 +226,12 @@ export const api = {
   },
   unifySubmissions: (quizId: string, payload: UnifySubmissionsPayload) =>
     request<UnifySubmissionsResponse>(`/api/quizzes/${quizId}/submissions/unify`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify(payload),
+    }),
+  copySubmissions: (quizId: string, payload: CopySubmissionsPayload) =>
+    request<CopySubmissionsResponse>(`/api/quizzes/${quizId}/submissions/copy`, {
       method: 'POST',
       headers: jsonHeaders,
       body: JSON.stringify(payload),

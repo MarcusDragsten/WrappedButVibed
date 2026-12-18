@@ -24,6 +24,8 @@ from wrapped_quiz.presentation.deps import (
 )
 from wrapped_quiz.presentation.schemas import (
     AuditSubmissionsRequestSchema,
+    CopySubmissionsRequestSchema,
+    CopySubmissionsResponseSchema,
     GenerateQuestionsSchema,
     ImportCommitResponse,
     ImportPreviewResponse,
@@ -217,6 +219,35 @@ async def unify_submissions(
         return UnifySubmissionsResponseSchema(
             updated_count=updated_count,
             submissions=[SubmissionResponseSchema.from_domain(s) for s in refreshed],
+        )
+    except Exception as exc:
+        raise _handle_domain_error(exc) from exc
+
+
+@router.post(
+    "/api/quizzes/{quiz_id}/submissions/copy",
+    response_model=CopySubmissionsResponseSchema,
+)
+async def copy_submissions(
+    quiz_id: str,
+    body: CopySubmissionsRequestSchema,
+    host: HostPrincipal = Depends(require_host),
+    service: QuizService = Depends(get_quiz_service),
+) -> CopySubmissionsResponseSchema:
+    try:
+        result = await service.copy_submissions(
+            quiz_id,
+            host.host_id,
+            source_quiz_id=body.source_quiz_id,
+            submission_ids=body.submission_ids,
+            on_duplicate=body.on_duplicate,
+        )
+        return CopySubmissionsResponseSchema(
+            copied_count=result.copied_count,
+            updated_count=result.updated_count,
+            skipped_count=result.skipped_count,
+            skipped_nicknames=result.skipped_nicknames,
+            submissions=[SubmissionResponseSchema.from_domain(s) for s in result.submissions],
         )
     except Exception as exc:
         raise _handle_domain_error(exc) from exc

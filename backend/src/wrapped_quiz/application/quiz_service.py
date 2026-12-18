@@ -7,7 +7,7 @@ import time
 import uuid
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Literal, Protocol
 
 from wrapped_quiz.domain.data_quality import (
     UNIFIABLE_LIST_FIELDS,
@@ -56,6 +56,15 @@ class ResolvedMixtapeItem:
     nickname: str
     track: TrackRef | None
     album_image_url: str | None
+
+
+@dataclass(frozen=True)
+class CopySubmissionsResult:
+    copied_count: int
+    updated_count: int
+    skipped_count: int
+    skipped_nicknames: list[str]
+    submissions: list[WrappedSubmission]
 
 _SUBMISSION_LIST_FIELDS = ("top_songs", "top_artists", "top_genres")
 _SUBMISSION_STR_FIELDS = (
@@ -329,6 +338,94 @@ class QuizService:
             item.submitted_at = now
             item.validate()
         return await self._submissions.create_many(items)
+
+    async def copy_submissions(
+        self,
+        target_quiz_id: str,
+        host_id: str,
+        *,
+        source_quiz_id: str,
+        submission_ids: list[str],
+        on_duplicate: Literal["skip", "replace"] = "skip",
+    ) -> CopySubmissionsResult:
+        if source_quiz_id == target_quiz_id:
+            raise ValueError("Cannot copy submissions into the same quiz.")
+        if on_duplicate not in ("skip", "replace"):
+            raise ValueError("on_duplicate must be 'skip' or 'replace'.")
+
+        requested_ids = list(dict.fromkeys(sid for sid in submission_ids if sid))
+        if not requested_ids:
+            raise ValueError("Select at least one submission to copy.")
+
+        await self.get_quiz_for_host(target_quiz_id, host_id)
+        await self.get_quiz_for_host(source_quiz_id, host_id)
+
+        source_subs = await self._submissions.list_by_quiz(source_quiz_id)
+        source_by_id = {s.id: s for s in source_subs}
+        if any(sid not in source_by_id for sid in requested_ids):
+            raise ValueError("One or more selected submissions do not belong to the source quiz.")
+
+        target_subs = await self._submissions.list_by_quiz(target_quiz_id)
+        target_by_nick: dict[str, WrappedSubmission] = {}
+        for sub in target_subs:
+            target_by_nick.setdefault(sub.nickname.strip().lower(), sub)
+
+        now = datetime.now(UTC)
+        to_create: list[WrappedSubmission] = []
+        created_idx_by_nick: dict[str, int] = {}
+        updated_count = 0
+        skipped_count = 0
+        skipped_nicknames: list[str] = []
+
+        for sid in requested_ids:
+            src = source_by_id[sid]
+            nick_key = src.nickname.strip().lower()
+            cloned = replace(
+                src,
+                id=str(uuid.uuid4()),
+                quiz_id=target_quiz_id,
+                submitted_at=now,
+                top_songs=list(src.top_songs),
+                top_artists=list(src.top_artists),
+                top_genres=list(src.top_genres),
+            )
+            cloned.validate()
+
+            existing = target_by_nick.get(nick_key)
+            if existing is not None:
+                if on_duplicate == "skip":
+                    skipped_count += 1
+                    skipped_nicknames.append(src.nickname)
+                    continue
+                replaced = replace(cloned, id=existing.id, submitted_at=existing.submitted_at)
+                await self._submissions.update(replaced)
+                target_by_nick[nick_key] = replaced
+                updated_count += 1
+                continue
+
+            pending_idx = created_idx_by_nick.get(nick_key)
+            if pending_idx is not None:
+                if on_duplicate == "skip":
+                    skipped_count += 1
+                    skipped_nicknames.append(src.nickname)
+                    continue
+                to_create[pending_idx] = cloned
+                continue
+
+            created_idx_by_nick[nick_key] = len(to_create)
+            to_create.append(cloned)
+
+        if to_create:
+            await self._submissions.create_many(to_create)
+
+        refreshed = await self._submissions.list_by_quiz(target_quiz_id)
+        return CopySubmissionsResult(
+            copied_count=len(to_create),
+            updated_count=updated_count,
+            skipped_count=skipped_count,
+            skipped_nicknames=skipped_nicknames,
+            submissions=refreshed,
+        )
 
     async def update_submission(
         self,

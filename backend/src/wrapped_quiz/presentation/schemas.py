@@ -507,3 +507,17 @@ class UnifySubmissionsRequestSchema(BaseModel):
 class UnifySubmissionsResponseSchema(BaseModel):
     updated_count: int
     submissions: list[SubmissionResponseSchema]
+
+
+class CopySubmissionsRequestSchema(BaseModel):
+    source_quiz_id: str = Field(min_length=1)
+    submission_ids: list[str] = Field(min_length=1)
+    on_duplicate: Literal["skip", "replace"] = "skip"
+
+
+class CopySubmissionsResponseSchema(BaseModel):
+    copied_count: int
+    updated_count: int
+    skipped_count: int
+    skipped_nicknames: list[str]
+    submissions: list[SubmissionResponseSchema]

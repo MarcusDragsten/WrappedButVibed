@@ -1,8 +1,11 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { Pencil } from 'lucide-react';
+import { CopyPlus, Pencil } from 'lucide-react';
 import { api } from '../api/client';
 import {
   SOUND_STATUS_CHOICES,
+  type CopyDuplicateMode,
+  type CopySubmissionsResponse,
+  type Quiz,
   type Submission,
   type SubmissionUpdate,
 } from '../types/models';
@@ -12,9 +15,11 @@ interface Props {
   quizId: string;
   submission: Submission;
   editing: boolean;
+  otherQuizzes?: Quiz[];
   onStartEdit: () => void;
   onCancelEdit: () => void;
   onSaved: (updated: Submission) => void;
+  onCopiedToQuiz?: (targetTitle: string, res: CopySubmissionsResponse) => void;
 }
 
 interface SubmissionDraft {
@@ -108,9 +113,11 @@ export function SubmissionDetailsPanel({
   quizId,
   submission,
   editing,
+  otherQuizzes = [],
   onStartEdit,
   onCancelEdit,
   onSaved,
+  onCopiedToQuiz,
 }: Props) {
   const [draft, setDraft] = useState<SubmissionDraft>(() => toDraft(submission));
   const [soundStatusOther, setSoundStatusOther] = useState<boolean>(() =>
@@ -119,13 +126,41 @@ export function SubmissionDetailsPanel({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
 
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [destQuizId, setDestQuizId] = useState('');
+  const [copyOnDuplicate, setCopyOnDuplicate] = useState<CopyDuplicateMode>('skip');
+  const [copyBusy, setCopyBusy] = useState(false);
+  const [copyError, setCopyError] = useState('');
+
   useEffect(() => {
     if (editing) {
       setDraft(toDraft(submission));
       setSoundStatusOther(isCustomSoundStatus(submission.sound_status));
       setSaveError('');
+      setCopyOpen(false);
     }
   }, [editing, submission]);
+
+  async function handleCopyToQuiz(e: FormEvent) {
+    e.preventDefault();
+    if (!destQuizId || copyBusy) return;
+    setCopyBusy(true);
+    setCopyError('');
+    try {
+      const res = await api.copySubmissions(destQuizId, {
+        source_quiz_id: quizId,
+        submission_ids: [submission.id],
+        on_duplicate: copyOnDuplicate,
+      });
+      const targetTitle = otherQuizzes.find((q) => q.id === destQuizId)?.title ?? 'other quiz';
+      setCopyOpen(false);
+      onCopiedToQuiz?.(targetTitle, res);
+    } catch (err) {
+      setCopyError(err instanceof Error ? err.message : 'Could not copy submission.');
+    } finally {
+      setCopyBusy(false);
+    }
+  }
 
   const idPrefix = `sub-${submission.id}`;
 
@@ -552,15 +587,102 @@ export function SubmissionDetailsPanel({
             {submission.nickname} — Wrapped 2026 Details
           </h3>
         </div>
-        <button
-          type="button"
-          onClick={onStartEdit}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[#3D474F] bg-[#1D2226] px-3 py-1.5 text-xs font-semibold text-[#F5F7F5] hover:border-[#1ED760]"
-        >
-          <Pencil className="h-3.5 w-3.5 text-[#1ED760]" aria-hidden="true" />
-          Edit
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {otherQuizzes.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setCopyError('');
+                setCopyOnDuplicate('skip');
+                setDestQuizId((prev) =>
+                  otherQuizzes.some((q) => q.id === prev) ? prev : otherQuizzes[0].id
+                );
+                setCopyOpen((v) => !v);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#3D474F] bg-[#1D2226] px-3 py-1.5 text-xs font-semibold text-[#F5F7F5] hover:border-[#1ED760]"
+            >
+              <CopyPlus className="h-3.5 w-3.5 text-[#1ED760]" aria-hidden="true" />
+              Copy to Another Quiz
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onStartEdit}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#3D474F] bg-[#1D2226] px-3 py-1.5 text-xs font-semibold text-[#F5F7F5] hover:border-[#1ED760]"
+          >
+            <Pencil className="h-3.5 w-3.5 text-[#1ED760]" aria-hidden="true" />
+            Edit
+          </button>
+        </div>
       </div>
+
+      {copyOpen && otherQuizzes.length > 0 && (
+        <form
+          onSubmit={handleCopyToQuiz}
+          className="rounded-xl border border-[#1ED760]/40 bg-[#14171A] p-3.5 space-y-3"
+        >
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="min-w-[200px] flex-1">
+              <label htmlFor={`${idPrefix}-copy-dest`} className={labelCls}>
+                Copy {submission.nickname} into quiz
+              </label>
+              <select
+                id={`${idPrefix}-copy-dest`}
+                value={destQuizId}
+                disabled={copyBusy}
+                onChange={(e) => setDestQuizId(e.target.value)}
+                className={inputCls}
+              >
+                {otherQuizzes.map((q) => (
+                  <option key={q.id} value={q.id}>
+                    {q.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="min-w-[180px]">
+              <label htmlFor={`${idPrefix}-copy-dup`} className={labelCls}>
+                If nickname already exists
+              </label>
+              <select
+                id={`${idPrefix}-copy-dup`}
+                value={copyOnDuplicate}
+                disabled={copyBusy}
+                onChange={(e) => setCopyOnDuplicate(e.target.value as CopyDuplicateMode)}
+                className={inputCls}
+              >
+                <option value="skip">Skip</option>
+                <option value="replace">Replace existing</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="submit"
+                disabled={copyBusy || !destQuizId}
+                className="rounded-lg bg-[#1ED760] px-3.5 py-2 text-xs font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-40"
+              >
+                {copyBusy ? 'Copying...' : 'Copy'}
+              </button>
+              <button
+                type="button"
+                disabled={copyBusy}
+                onClick={() => setCopyOpen(false)}
+                className="rounded-lg border border-[#3D474F] px-3 py-2 text-xs font-semibold text-[#B3BDB8] hover:text-[#F5F7F5] disabled:opacity-40"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+          {copyError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-[#E84545] bg-[#0B0D0E] px-3 py-2 text-xs text-[#E84545]"
+            >
+              {copyError}
+            </div>
+          )}
+        </form>
+      )}
 
       <div className="space-y-4">
         <div>
