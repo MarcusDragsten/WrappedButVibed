@@ -59,6 +59,20 @@ test('QuizStudioPage separates submission management header from labeled quiz ge
   assert.match(src, /aria-controls="gen-playlist-override"/);
   assert.match(src, /Auto-match via Spotify catalog \(default\)/);
   assert.doesNotMatch(src, /No playlist track matching/);
+
+  assert.match(src, /aria-label="Explain question mix modes"/);
+  assert.match(src, /aria-expanded=\{mixInfoOpen\}/);
+  assert.match(src, /aria-controls="gen-question-mix-info"/);
+  assert.match(src, /id="gen-question-mix-info"/);
+  assert.match(src, /QUESTION_MIX_DESCRIPTIONS\[opt\.value\]/);
+  assert.match(src, /e\.key === 'Escape'/);
+  assert.match(src, /document\.addEventListener\('pointerdown'/);
+
+  const modelsSrc = readFileSync(new URL('../src/types/models.ts', import.meta.url), 'utf8');
+  assert.match(modelsSrc, /QUESTION_MIX_DESCRIPTIONS:\s*Record<QuestionMix,\s*string>/);
+  assert.match(modelsSrc, /all_music:/);
+  assert.match(modelsSrc, /music_heavy:/);
+  assert.match(modelsSrc, /balanced:/);
 });
 
 test('SubmissionAuditPanel exposes fuzzy unify, Spotify verify filters, progress, and 1-click spelling fix', () => {

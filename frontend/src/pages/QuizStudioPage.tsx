@@ -13,6 +13,7 @@ import {
   Crown,
   Disc3,
   ExternalLink,
+  Info,
   ListMusic,
   Music,
   Play,
@@ -49,6 +50,7 @@ import {
 import { SubmissionDetailsPanel } from '../components/SubmissionDetailsPanel';
 import {
   CATEGORY_LABELS,
+  QUESTION_MIX_DESCRIPTIONS,
   QUESTION_MIX_OPTIONS,
   type AuthState,
   type CopySubmissionsResponse,
@@ -177,6 +179,35 @@ export function QuizStudioPage() {
   const [genPlaylistId, setGenPlaylistId] = useState('');
   const [playlistOverrideOpen, setPlaylistOverrideOpen] = useState(false);
   const [questionMix, setQuestionMix] = useState<QuestionMix>('all_music');
+  const [mixInfoPinned, setMixInfoPinned] = useState(false);
+  const [mixInfoHovered, setMixInfoHovered] = useState(false);
+  const [mixInfoFocused, setMixInfoFocused] = useState(false);
+  const mixInfoRef = useRef<HTMLDivElement | null>(null);
+  const mixInfoOpen = mixInfoPinned || mixInfoHovered || mixInfoFocused;
+
+  const closeMixInfo = useCallback(() => {
+    setMixInfoPinned(false);
+    setMixInfoHovered(false);
+    setMixInfoFocused(false);
+  }, []);
+
+  useEffect(() => {
+    if (!mixInfoOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeMixInfo();
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (mixInfoRef.current && !mixInfoRef.current.contains(e.target as Node)) {
+        closeMixInfo();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [mixInfoOpen, closeMixInfo]);
 
   // Submission inspect/edit state
   const [expandedSubIds, setExpandedSubIds] = useState<Record<string, boolean>>({});
@@ -1048,12 +1079,105 @@ export function QuizStudioPage() {
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
                   <div className="flex flex-wrap items-end gap-3">
                     <div className="flex w-full flex-col gap-1.5 sm:w-auto">
-                      <label
-                        htmlFor="gen-question-mix"
-                        className="text-[11px] font-semibold uppercase tracking-wider text-[#8B9690]"
-                      >
-                        Question mix
-                      </label>
+                      <div className="relative flex items-center gap-1.5">
+                        <label
+                          htmlFor="gen-question-mix"
+                          className="text-[11px] font-semibold uppercase tracking-wider text-[#8B9690]"
+                        >
+                          Question mix
+                        </label>
+                        <div
+                          ref={mixInfoRef}
+                          onMouseEnter={() => setMixInfoHovered(true)}
+                          onMouseLeave={() => setMixInfoHovered(false)}
+                          onFocus={() => setMixInfoFocused(true)}
+                          onBlur={(e) => {
+                            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                              setMixInfoFocused(false);
+                            }
+                          }}
+                        >
+                          <button
+                            type="button"
+                            aria-label="Explain question mix modes"
+                            aria-expanded={mixInfoOpen}
+                            aria-controls="gen-question-mix-info"
+                            onClick={() => {
+                              if (mixInfoPinned) {
+                                closeMixInfo();
+                              } else {
+                                setMixInfoPinned(true);
+                              }
+                            }}
+                            className={`inline-flex h-5 w-5 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1ED760] ${
+                              mixInfoOpen
+                                ? 'bg-[#1ED760]/15 text-[#1ED760]'
+                                : 'text-[#8B9690] hover:bg-[#1D2226] hover:text-[#F5F7F5]'
+                            }`}
+                          >
+                            <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                          {mixInfoOpen && (
+                            <div
+                              id="gen-question-mix-info"
+                              role="region"
+                              aria-label="Question mix modes"
+                              className="absolute left-0 top-full z-30 w-full pt-2 sm:w-[26rem]"
+                            >
+                              <div className="space-y-2 rounded-xl border border-[#3D474F] bg-[#14171A] p-3 shadow-2xl shadow-black/60">
+                                <div className="flex items-center justify-between gap-2">
+                                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#B3BDB8]">
+                                    Question Mix Modes
+                                  </p>
+                                  {mixInfoPinned && (
+                                    <button
+                                      type="button"
+                                      aria-label="Close question mix info"
+                                      onClick={closeMixInfo}
+                                      className="rounded p-0.5 text-[#8B9690] hover:bg-[#1D2226] hover:text-[#F5F7F5]"
+                                    >
+                                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                </div>
+                                <ul className="space-y-1.5">
+                                  {QUESTION_MIX_OPTIONS.map((opt) => {
+                                    const isSelected = questionMix === opt.value;
+                                    return (
+                                      <li
+                                        key={opt.value}
+                                        className={`rounded-lg border px-2.5 py-2 ${
+                                          isSelected
+                                            ? 'border-[#1ED760]/40 bg-[#1ED760]/10'
+                                            : 'border-[#2A3137] bg-[#0B0D0E]/70'
+                                        }`}
+                                      >
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span className="text-xs font-semibold text-[#F5F7F5]">
+                                            {opt.label}
+                                          </span>
+                                          {isSelected && (
+                                            <span className="shrink-0 rounded bg-[#1ED760]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#1ED760]">
+                                              Selected
+                                            </span>
+                                          )}
+                                        </div>
+                                        <p className="mt-0.5 text-xs leading-snug text-[#B3BDB8]">
+                                          {QUESTION_MIX_DESCRIPTIONS[opt.value]}
+                                        </p>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                                <p className="border-t border-[#2A3137] pt-2 text-[11px] leading-snug text-[#8B9690]">
+                                  All modes balance team coverage and include Mystery Profile boss
+                                  rounds.
+                                </p>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
                       <select
                         id="gen-question-mix"
                         value={questionMix}
@@ -1071,7 +1195,7 @@ export function QuizStudioPage() {
                     <div className="flex flex-col gap-1.5">
                       <label
                         htmlFor="gen-max-questions"
-                        className="text-[11px] font-semibold uppercase tracking-wider text-[#8B9690]"
+                        className="flex h-5 items-center text-[11px] font-semibold uppercase tracking-wider text-[#8B9690]"
                       >
                         Questions
                       </label>
