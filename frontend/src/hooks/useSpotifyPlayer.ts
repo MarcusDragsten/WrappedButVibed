@@ -2,12 +2,13 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import {
   clampSeekPosition,
+  isBenignSpotifySdkError,
   playTrackWithAutoReconnect,
+  SPOTIFY_PLAYER_NAME,
   toggleOrPlayTrackAction,
 } from '../utils/spotifyPlayback';
 
 const SDK_SCRIPT_SRC = 'https://sdk.scdn.co/spotify-player.js';
-const PLAYER_NAME = 'WrappedButVibed Big Screen';
 const CHANNEL_NAME = 'wbv-spotify-player';
 const UNMOUNT_DISCONNECT_GRACE_MS = 1500;
 const TAB_ID =
@@ -63,6 +64,7 @@ interface SpotifyPlayerSnapshot {
   playbackError: string;
   deviceId: string | null;
   isPaused: boolean;
+  isPlayPending: boolean;
   currentTrackUri: string | null;
   volume: number;
 }
@@ -73,6 +75,7 @@ let sharedSnapshot: SpotifyPlayerSnapshot = {
   playbackError: '',
   deviceId: null,
   isPaused: true,
+  isPlayPending: false,
   currentTrackUri: null,
   volume: 0.8,
 };
@@ -81,6 +84,8 @@ let sharedPlayer: SpotifyWebPlayerInstance | null = null;
 let readyPromise: Promise<string | null> | null = null;
 let sdkLoadPromise: Promise<void> | null = null;
 let connectionGeneration = 0;
+let playGeneration = 0;
+let inFlightPlay: { uri: string; startMs: number; promise: Promise<boolean> } | null = null;
 let unloadListenerRegistered = false;
 let activeHookCount = 0;
 let unmountDisconnectTimer: number | null = null;
@@ -251,10 +256,14 @@ function unlockAudio(): void {
   }
 }
 
-function disconnectSharedPlayer(options?: { resetStatus?: boolean }) {
+function disconnectSharedPlayer(options?: { resetStatus?: boolean; preservePlay?: boolean }) {
   clearUnmountDisconnectTimer();
   connectionGeneration += 1;
   readyPromise = null;
+  if (!options?.preservePlay) {
+    playGeneration += 1;
+    inFlightPlay = null;
+  }
   if (sharedPlayer) {
     try {
       sharedPlayer.disconnect();
@@ -265,6 +274,7 @@ function disconnectSharedPlayer(options?: { resetStatus?: boolean }) {
   }
   setSnapshot({
     ...(options?.resetStatus ? { status: 'idle' as SdkStatus, statusMessage: '' } : {}),
+    ...(!options?.preservePlay ? { isPlayPending: false } : {}),
     deviceId: null,
     isPaused: true,
     currentTrackUri: null,
@@ -272,7 +282,7 @@ function disconnectSharedPlayer(options?: { resetStatus?: boolean }) {
   });
 }
 
-function activate(options?: { force?: boolean }): Promise<string | null> {
+function activate(options?: { force?: boolean; preservePlay?: boolean }): Promise<string | null> {
   ensureBeforeUnloadCleanup();
   claimTabOwnership();
   const force = Boolean(options?.force);
@@ -286,7 +296,7 @@ function activate(options?: { force?: boolean }): Promise<string | null> {
     return readyPromise;
   }
   if (force) {
-    disconnectSharedPlayer();
+    disconnectSharedPlayer({ preservePlay: options?.preservePlay });
   }
 
   const gen = ++connectionGeneration;
@@ -297,7 +307,7 @@ function activate(options?: { force?: boolean }): Promise<string | null> {
       throw new Error('Spotify SDK unavailable in this browser.');
     }
     return new window.Spotify.Player({
-      name: PLAYER_NAME,
+      name: SPOTIFY_PLAYER_NAME,
       getOAuthToken: (cb) => {
         if (initialToken) {
           const token = initialToken;
@@ -444,7 +454,18 @@ function activate(options?: { force?: boolean }): Promise<string | null> {
       activePlayer.addListener('playback_error', (payload) => {
         if (gen !== connectionGeneration) return;
         const msg = String(payload?.message ?? 'Spotify playback error.');
+        if (isBenignSpotifySdkError(msg)) return;
         setSnapshot({
+          playbackError: msg,
+          statusMessage: msg,
+        });
+      });
+
+      activePlayer.addListener('autoplay_failed', () => {
+        if (gen !== connectionGeneration) return;
+        const msg = 'Browser blocked automatic audio playback — click Play to unlock audio.';
+        setSnapshot({
+          isPaused: true,
           playbackError: msg,
           statusMessage: msg,
         });
@@ -521,50 +542,97 @@ async function playTrack(
   overrideDeviceId?: string
 ): Promise<boolean> {
   unlockAudio();
-  const targetDeviceId = overrideDeviceId ?? sharedSnapshot.deviceId;
-  if (!targetDeviceId) {
+  const normalizedStartMs = Math.max(0, Math.round(startMs));
+  if (
+    inFlightPlay &&
+    inFlightPlay.uri === uri &&
+    inFlightPlay.startMs === normalizedStartMs
+  ) {
+    return inFlightPlay.promise;
+  }
+
+  if (!overrideDeviceId && !sharedSnapshot.deviceId && !readyPromise) {
     setSnapshot({
       playbackError: 'Spotify Web Player is not connected. Click Activate Spotify Web Player.',
     });
     return false;
   }
 
-  try {
-    const result = await playTrackWithAutoReconnect({
-      deviceId: targetDeviceId,
-      uri,
-      startMs,
-      getAccessToken: async () => (await api.getSpotifyToken()).access_token,
-      reconnectDevice: () => activate({ force: true }),
-    });
-    if (!result.ok) {
-      const msg = result.errorMessage ?? 'Spotify playback failed — try Reconnect or Open in Spotify.';
-      if (sharedSnapshot.status !== 'non_premium') {
-        setSnapshot({
-          playbackError: msg,
-          statusMessage: msg,
-        });
+  const myPlayGen = ++playGeneration;
+  const isSuperseded = () => myPlayGen !== playGeneration;
+
+  const run = (async (): Promise<boolean> => {
+    setSnapshot({ isPlayPending: true });
+    try {
+      const targetDeviceId =
+        overrideDeviceId ?? sharedSnapshot.deviceId ?? (readyPromise ? await readyPromise : null);
+      if (isSuperseded()) {
+        return false;
       }
+      if (!targetDeviceId) {
+        setSnapshot({
+          playbackError: 'Spotify Web Player is not connected. Click Activate Spotify Web Player.',
+        });
+        return false;
+      }
+
+      const result = await playTrackWithAutoReconnect({
+        deviceId: targetDeviceId,
+        uri,
+        startMs: normalizedStartMs,
+        playerName: SPOTIFY_PLAYER_NAME,
+        getAccessToken: async () => (await api.getSpotifyToken()).access_token,
+        reconnectDevice: () =>
+          isSuperseded() ? Promise.resolve(null) : activate({ force: true, preservePlay: true }),
+        shouldAbort: isSuperseded,
+      });
+      if (isSuperseded()) {
+        return false;
+      }
+      if (!result.ok) {
+        const msg =
+          result.errorMessage ?? 'Spotify playback failed — try Reconnect or Open in Spotify.';
+        if (sharedSnapshot.status !== 'non_premium') {
+          setSnapshot({
+            playbackError: msg,
+            statusMessage: msg,
+          });
+        }
+        return false;
+      }
+      setSnapshot({
+        ...(result.resolvedDeviceId && sharedSnapshot.status === 'ready'
+          ? { deviceId: result.resolvedDeviceId }
+          : {}),
+        isPaused: false,
+        currentTrackUri: uri,
+        playbackError: '',
+        statusMessage: 'Spotify Web Player ready.',
+      });
+      return true;
+    } catch (err) {
+      if (isSuperseded()) {
+        return false;
+      }
+      const msg =
+        err instanceof Error
+          ? `Spotify playback failed: ${err.message}`
+          : 'Spotify playback failed — try Reconnect or Open in Spotify.';
+      setSnapshot({
+        playbackError: msg,
+        statusMessage: msg,
+      });
       return false;
+    } finally {
+      if (!isSuperseded()) {
+        inFlightPlay = null;
+        setSnapshot({ isPlayPending: false });
+      }
     }
-    setSnapshot({
-      isPaused: false,
-      currentTrackUri: uri,
-      playbackError: '',
-      statusMessage: 'Spotify Web Player ready.',
-    });
-    return true;
-  } catch (err) {
-    const msg =
-      err instanceof Error
-        ? `Spotify playback failed: ${err.message}`
-        : 'Spotify playback failed — try Reconnect or Open in Spotify.';
-    setSnapshot({
-      playbackError: msg,
-      statusMessage: msg,
-    });
-    return false;
-  }
+  })();
+
+  inFlightPlay = { uri, startMs: normalizedStartMs, promise: run };
+  return run;
 }
 
 async function toggleOrPlayTrack(uri: string, startMs = 0): Promise<boolean> {
@@ -581,16 +649,34 @@ async function toggleOrPlayTrack(uri: string, startMs = 0): Promise<boolean> {
 
 async function togglePlay(): Promise<void> {
   unlockAudio();
-  await sharedPlayer?.togglePlay();
+  const player = sharedPlayer;
+  if (!player) return;
+  try {
+    const state = await player.getCurrentState();
+    if (!state || !state.track_window?.current_track?.uri || state.duration <= 0) {
+      return;
+    }
+    await player.togglePlay();
+  } catch {
+    // Ignore togglePlay errors when no track is loaded
+  }
 }
 
 async function pause(): Promise<void> {
-  try {
-    await sharedPlayer?.pause();
-  } catch {
-    // Ignore pause errors if no active playback exists
+  playGeneration += 1;
+  inFlightPlay = null;
+  const player = sharedPlayer;
+  if (player) {
+    try {
+      const state = await player.getCurrentState();
+      if (state && !state.paused && state.track_window?.current_track?.uri) {
+        await player.pause();
+      }
+    } catch {
+      // Ignore pause errors if no active playback exists
+    }
   }
-  setSnapshot({ isPaused: true, playbackError: '' });
+  setSnapshot({ isPaused: true, isPlayPending: false, playbackError: '' });
 }
 
 async function skipBy(deltaMs: number): Promise<boolean> {
@@ -649,6 +735,7 @@ export function useSpotifyPlayer() {
     playbackError: snapshot.playbackError,
     deviceId: snapshot.deviceId,
     isPaused: snapshot.isPaused,
+    isPlayPending: snapshot.isPlayPending,
     currentTrackUri: snapshot.currentTrackUri,
     volume: snapshot.volume,
     activate,

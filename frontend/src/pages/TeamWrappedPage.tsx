@@ -2388,7 +2388,14 @@ function SlideOfficeMixtape({
               </div>
               <button
                 type="button"
-                onClick={() => void player.togglePlay()}
+                onClick={() => {
+                  const trackUri = activeEntry.resolved.track?.uri;
+                  if (trackUri) {
+                    void player.toggleOrPlayTrack(trackUri, 0);
+                  } else {
+                    void player.togglePlay();
+                  }
+                }}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#1ED760] px-3.5 py-2 text-xs font-bold text-[#071A0D] hover:bg-[#19C255]"
               >
                 {player.isPaused ? (
