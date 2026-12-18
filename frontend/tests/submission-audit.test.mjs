@@ -46,6 +46,35 @@ test('QuizStudioPage wires Check Data button and SubmissionAuditPanel', () => {
   assert.match(src, /handleEditSubmissionFromAudit/);
 });
 
+test('QuizStudioPage separates submission management header from labeled quiz generation strip', () => {
+  const src = readFileSync(new URL('../src/pages/QuizStudioPage.tsx', import.meta.url), 'utf8');
+  const purgeIdx = src.indexOf('Purge Data');
+  const genStripIdx = src.indexOf('aria-label="Quiz generation controls"');
+  const generateIdx = src.indexOf('Generate Quiz');
+  assert.ok(purgeIdx > 0 && genStripIdx > purgeIdx && generateIdx > genStripIdx);
+
+  assert.match(src, /htmlFor="gen-question-mix"/);
+  assert.match(src, /htmlFor="gen-max-questions"/);
+  assert.match(src, /aria-expanded=\{playlistOverrideOpen\}/);
+  assert.match(src, /aria-controls="gen-playlist-override"/);
+  assert.match(src, /Auto-match via Spotify catalog \(default\)/);
+  assert.doesNotMatch(src, /No playlist track matching/);
+
+  assert.match(src, /aria-label="Explain question mix modes"/);
+  assert.match(src, /aria-expanded=\{mixInfoOpen\}/);
+  assert.match(src, /aria-controls="gen-question-mix-info"/);
+  assert.match(src, /id="gen-question-mix-info"/);
+  assert.match(src, /QUESTION_MIX_DESCRIPTIONS\[opt\.value\]/);
+  assert.match(src, /e\.key === 'Escape'/);
+  assert.match(src, /document\.addEventListener\('pointerdown'/);
+
+  const modelsSrc = readFileSync(new URL('../src/types/models.ts', import.meta.url), 'utf8');
+  assert.match(modelsSrc, /QUESTION_MIX_DESCRIPTIONS:\s*Record<QuestionMix,\s*string>/);
+  assert.match(modelsSrc, /all_music:/);
+  assert.match(modelsSrc, /music_heavy:/);
+  assert.match(modelsSrc, /balanced:/);
+});
+
 test('SubmissionAuditPanel exposes fuzzy unify, Spotify verify filters, progress, and 1-click spelling fix', () => {
   const src = readFileSync(
     new URL('../src/components/SubmissionAuditPanel.tsx', import.meta.url),

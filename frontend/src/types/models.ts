@@ -28,6 +28,15 @@ export const QUESTION_MIX_OPTIONS: { value: QuestionMix; label: string }[] = [
   { value: 'balanced', label: 'Balanced (all 5 categories)' },
 ];
 
+export const QUESTION_MIX_DESCRIPTIONS: Record<QuestionMix, string> = {
+  all_music:
+    "Maximizes playable song, artist, and album rounds—prioritizing everyone's #1 tracks and artists first and skipping Superlatives & Genres.",
+  music_heavy:
+    'Mostly playable song and artist rounds, with a light mix of Superlatives, Vibe Cards, and Minutes & Age sprinkled in for variety.',
+  balanced:
+    'Even split across all 5 categories: Top Songs, Top Artists, Minutes & Age, Vibe Cards, and Superlatives & Genres.',
+};
+
 export type QuestionKind = 'multiple_choice' | 'numeric_guess';
 
 export type GamePhase =
