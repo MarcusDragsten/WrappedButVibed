@@ -11,10 +11,12 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wrapped_quiz.application.game_service import GameManager
 from wrapped_quiz.infrastructure.config import Settings
 from wrapped_quiz.infrastructure.db import (
     HostAccountORM,
     HostSessionORM,
+    LiveGameRoomORM,
     OAuthStateORM,
     QuestionORM,
     QuizORM,
@@ -38,6 +40,7 @@ from wrapped_quiz.presentation.deps import (
     get_auth_rate_limiter,
     get_cipher,
     get_db_session,
+    get_game_manager,
     get_optional_host,
     get_spotify_client,
     require_host,
@@ -402,6 +405,7 @@ async def delete_host_account(
     response: Response,
     host: HostPrincipal = Depends(require_host),
     db_session: AsyncSession = Depends(get_db_session),
+    games: GameManager = Depends(get_game_manager),
 ) -> dict:
     if host.auth_mode != "account" or not host.host_id.startswith("account:"):
         raise HTTPException(
@@ -416,6 +420,9 @@ async def delete_host_account(
     if quiz_ids:
         # Delete children explicitly so SQLite (PRAGMA foreign_keys off by default) cleans up too.
         await db_session.execute(
+            delete(LiveGameRoomORM).where(LiveGameRoomORM.quiz_id.in_(quiz_ids))
+        )
+        await db_session.execute(
             delete(SubmissionORM).where(SubmissionORM.quiz_id.in_(quiz_ids))
         )
         await db_session.execute(
@@ -424,11 +431,15 @@ async def delete_host_account(
         await db_session.execute(delete(QuizORM).where(QuizORM.id.in_(quiz_ids)))
 
     await db_session.execute(
+        delete(LiveGameRoomORM).where(LiveGameRoomORM.host_id == host.host_id)
+    )
+    await db_session.execute(
         delete(HostSessionORM).where(HostSessionORM.host_id == host.host_id)
     )
     await db_session.execute(
         delete(HostAccountORM).where(HostAccountORM.id == account_id)
     )
     await db_session.commit()
+    await games.delete_rooms_for_host(host.host_id)
     response.delete_cookie(SESSION_COOKIE, path="/")
     return {"ok": True}

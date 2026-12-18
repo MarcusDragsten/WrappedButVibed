@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from wrapped_quiz.domain.entities import (
     ProfileClue,
@@ -16,7 +17,12 @@ from wrapped_quiz.domain.entities import (
     TrackRef,
     WrappedSubmission,
 )
-from wrapped_quiz.infrastructure.db import QuestionORM, QuizORM, SubmissionORM
+from wrapped_quiz.infrastructure.db import (
+    LiveGameRoomORM,
+    QuestionORM,
+    QuizORM,
+    SubmissionORM,
+)
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -291,6 +297,9 @@ class SqlQuizRepository:
         return quiz
 
     async def delete(self, quiz_id: str) -> None:
+        await self._s.execute(
+            delete(LiveGameRoomORM).where(LiveGameRoomORM.quiz_id == quiz_id)
+        )
         await self._s.execute(delete(SubmissionORM).where(SubmissionORM.quiz_id == quiz_id))
         await self._s.execute(delete(QuestionORM).where(QuestionORM.quiz_id == quiz_id))
         await self._s.execute(delete(QuizORM).where(QuizORM.id == quiz_id))
@@ -434,3 +443,99 @@ class SqlQuestionRepository:
                 pos += 1
         await self._s.commit()
         return await self.list_by_quiz(quiz_id)
+
+
+class SqlLiveGameRoomRepository:
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._session_factory = session_factory
+
+    async def upsert(
+        self,
+        *,
+        pin: str,
+        quiz_id: str,
+        host_id: str,
+        state_json: dict[str, Any],
+        expires_at: datetime,
+    ) -> None:
+        now = datetime.now(UTC)
+        clean_pin = pin.strip().upper()
+        async with self._session_factory() as session:
+            row = await session.get(LiveGameRoomORM, clean_pin)
+            if row is None:
+                session.add(
+                    LiveGameRoomORM(
+                        pin=clean_pin,
+                        quiz_id=quiz_id,
+                        host_id=host_id,
+                        state_json=state_json,
+                        created_at=now,
+                        updated_at=now,
+                        expires_at=expires_at,
+                    )
+                )
+            else:
+                row.quiz_id = quiz_id
+                row.host_id = host_id
+                row.state_json = state_json
+                row.updated_at = now
+                row.expires_at = expires_at
+            await session.commit()
+
+    async def get(self, pin: str, *, now: datetime | None = None) -> dict[str, Any] | None:
+        cutoff = now or datetime.now(UTC)
+        clean_pin = pin.strip().upper()
+        async with self._session_factory() as session:
+            row = await session.get(LiveGameRoomORM, clean_pin)
+            if row is None:
+                return None
+            if _ensure_utc(row.expires_at) <= cutoff:
+                await session.execute(
+                    delete(LiveGameRoomORM).where(LiveGameRoomORM.pin == clean_pin)
+                )
+                await session.commit()
+                return None
+            return dict(row.state_json) if isinstance(row.state_json, dict) else None
+
+    async def list_active(self, *, now: datetime | None = None) -> list[dict[str, Any]]:
+        cutoff = now or datetime.now(UTC)
+        async with self._session_factory() as session:
+            res = await session.execute(
+                select(LiveGameRoomORM).where(LiveGameRoomORM.expires_at > cutoff)
+            )
+            return [
+                dict(row.state_json)
+                for row in res.scalars().all()
+                if isinstance(row.state_json, dict)
+            ]
+
+    async def delete(self, pin: str) -> None:
+        clean_pin = pin.strip().upper()
+        async with self._session_factory() as session:
+            await session.execute(
+                delete(LiveGameRoomORM).where(LiveGameRoomORM.pin == clean_pin)
+            )
+            await session.commit()
+
+    async def delete_by_quiz(self, quiz_id: str) -> None:
+        async with self._session_factory() as session:
+            await session.execute(
+                delete(LiveGameRoomORM).where(LiveGameRoomORM.quiz_id == quiz_id)
+            )
+            await session.commit()
+
+    async def delete_by_host(self, host_id: str) -> None:
+        async with self._session_factory() as session:
+            await session.execute(
+                delete(LiveGameRoomORM).where(LiveGameRoomORM.host_id == host_id)
+            )
+            await session.commit()
+
+    async def prune_expired(self, *, now: datetime | None = None) -> int:
+        cutoff = now or datetime.now(UTC)
+        async with self._session_factory() as session:
+            res = await session.execute(
+                delete(LiveGameRoomORM).where(LiveGameRoomORM.expires_at <= cutoff)
+            )
+            await session.commit()
+            return res.rowcount or 0

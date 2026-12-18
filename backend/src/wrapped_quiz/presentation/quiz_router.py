@@ -4,6 +4,7 @@ import json
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
+from wrapped_quiz.application.game_service import GameManager
 from wrapped_quiz.application.quiz_service import (
     ForbiddenError,
     NotFoundError,
@@ -18,6 +19,7 @@ from wrapped_quiz.infrastructure.tabular_import import (
 )
 from wrapped_quiz.presentation.deps import (
     HostPrincipal,
+    get_game_manager,
     get_quiz_service,
     get_spotify_client,
     require_host,
@@ -123,9 +125,11 @@ async def delete_quiz(
     quiz_id: str,
     host: HostPrincipal = Depends(require_host),
     service: QuizService = Depends(get_quiz_service),
+    games: GameManager = Depends(get_game_manager),
 ) -> dict:
     try:
         await service.delete_quiz(quiz_id, host.host_id)
+        await games.delete_rooms_for_quiz(quiz_id)
         return {"ok": True}
     except Exception as exc:
         raise _handle_domain_error(exc) from exc

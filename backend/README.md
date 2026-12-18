@@ -36,10 +36,10 @@ src/wrapped_quiz/
   - `scoring.py` — Multiple-choice speed bonus and numeric closest-guess scoring with rank-delta leaderboards.
 - **`application/`**
   - `quiz_service.py` — Quiz CRUD, intake submissions, CSV/XLSX preview & commit, Data Check audit/unify, copying submissions between quizzes, question generation/editing, Team Wrapped & share tokens, and Spotify mixtape resolution.
-  - `game_service.py` — In-memory `GameManager` and `GameRoom` state machine.
+  - `game_service.py` — `GameManager` and `GameRoom` state machine with database-backed room snapshots (24-hour sliding TTL) for reconnect resilience across restarts.
 - **`infrastructure/`**
   - `config.py` — `Settings` loaded from `.env` and `normalize_database_url()` (rewrites Postgres URLs to `postgresql+asyncpg://`, maps `sslmode` to `ssl=require`, and strips `channel_binding` which `asyncpg` rejects).
-  - `db.py` — Async SQLAlchemy engine, ORM tables (`host_sessions`, `oauth_states`, `quizzes`, `submissions`, `questions`), and startup schema initialization.
+  - `db.py` — Async SQLAlchemy engine, ORM tables (`host_accounts`, `host_sessions`, `oauth_states`, `quizzes`, `submissions`, `questions`, `live_game_rooms`), and startup schema initialization.
   - `security.py` — `TokenCipher` deriving a Fernet key from `APP_SECRET` to encrypt stored Spotify tokens and PKCE verifiers.
   - `spotify.py` — Async Spotify OAuth PKCE & 2026 Web API client with an in-memory TTL LRU search cache.
   - `tabular_import.py` — Parses `.csv` and `.xlsx` uploads (including Microsoft Forms exports) with column-mapping preview.

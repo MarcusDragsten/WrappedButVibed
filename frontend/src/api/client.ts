@@ -365,14 +365,25 @@ export const api = {
     request<{ preview_url: string | null }>(
       `/api/games/${encodeURIComponent(pin.toUpperCase())}/questions/${encodeURIComponent(questionId)}/preview`
     ),
-  joinGame: (pin: string, nickname: string, reconnect_token?: string | null) =>
-    request<{ pin: string; player_id: string; nickname: string; reconnect_token: string }>(
+  joinGame: (
+    pin: string,
+    nickname: string,
+    reconnect_token?: string | null,
+    opts?: WakeupRequestOptions
+  ) =>
+    requestWithWakeupRetry<{
+      pin: string;
+      player_id: string;
+      nickname: string;
+      reconnect_token: string;
+    }>(
       `/api/games/${encodeURIComponent(pin.toUpperCase())}/join`,
       {
         method: 'POST',
         headers: jsonHeaders,
         body: JSON.stringify({ nickname, reconnect_token: reconnect_token ?? null }),
-      }
+      },
+      opts
     ),
 };
 

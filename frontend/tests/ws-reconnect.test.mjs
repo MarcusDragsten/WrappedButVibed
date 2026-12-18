@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   getReconnectDelayMs,
+  HOST_KEEPALIVE_INTERVAL_MS,
+  isTerminalHttpStatus,
   isTerminalWsCloseCode,
+  startHostKeepalive,
   TERMINAL_WS_CLOSE_CODES,
 } from '../src/utils/wsReconnect.ts';
 
@@ -43,4 +46,81 @@ test('getReconnectDelayMs applies bounded jitter without exceeding 5000ms cap', 
   // Invalid or out-of-range inputs are safely clamped
   assert.equal(getReconnectDelayMs(-3, -5), 500);
   assert.equal(getReconnectDelayMs(Number.NaN, 5), 400);
+});
+
+test('isTerminalHttpStatus treats only 4xx responses as terminal and preserves tokens on 502/503/504', () => {
+  for (const code of [400, 401, 403, 404]) {
+    assert.equal(isTerminalHttpStatus(code), true, `expected ${code} to be terminal`);
+  }
+  for (const code of [200, 500, 502, 503, 504, undefined, null]) {
+    assert.equal(isTerminalHttpStatus(code), false, `expected ${code} to be non-terminal`);
+  }
+});
+
+test('startHostKeepalive schedules pings, prevents overlap, ignores errors, and cleans up once', async () => {
+  assert.equal(HOST_KEEPALIVE_INTERVAL_MS, 240_000);
+
+  let scheduledFn = null;
+  let scheduledMs = null;
+  let clearedCount = 0;
+  const fakeTimerId = /** @type {ReturnType<typeof setInterval>} */ (/** @type {unknown} */ (42));
+
+  const scheduler = {
+    setInterval(fn, ms) {
+      scheduledFn = fn;
+      scheduledMs = ms;
+      return fakeTimerId;
+    },
+    clearInterval(id) {
+      assert.equal(id, fakeTimerId);
+      clearedCount += 1;
+    },
+  };
+
+  let calls = 0;
+  let releasePending = null;
+  const stop = startHostKeepalive(
+    () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((resolve) => {
+          releasePending = resolve;
+        });
+      }
+      if (calls === 2) {
+        return Promise.reject(new TypeError('Failed to fetch'));
+      }
+      throw new Error('sync network failure');
+    },
+    180_000,
+    scheduler
+  );
+
+  assert.equal(scheduledMs, 180_000);
+  assert.equal(typeof scheduledFn, 'function');
+
+  // Overlapping tick while ping #1 is still in flight is skipped
+  scheduledFn();
+  scheduledFn();
+  assert.equal(calls, 1);
+
+  releasePending();
+  await new Promise((r) => setTimeout(r, 0));
+
+  // Rejected promise and sync error are swallowed without throwing
+  scheduledFn();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(calls, 2);
+
+  scheduledFn();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(calls, 3);
+
+  // Stop clears the interval once and prevents any subsequent tick from running
+  stop();
+  stop();
+  assert.equal(clearedCount, 1);
+  scheduledFn();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(calls, 3);
 });

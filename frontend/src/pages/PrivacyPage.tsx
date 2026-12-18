@@ -19,8 +19,10 @@ const DATA_SUMMARY_ROWS = [
   },
   {
     group: 'Live Game Players',
-    stored: 'Nickname and temporary browser sessionStorage reconnect token; scores live in server RAM only',
-    retention: 'Cleared when the game ends, server restarts, or tab closes',
+    stored:
+      'Nickname, live scores, answers, and a temporary browser sessionStorage reconnect token',
+    retention:
+      'Temporarily persisted for reconnect resilience and automatically deleted when the game ends or expires after 24 hours; browser token clears when the tab closes',
   },
 ];
 
@@ -150,8 +152,9 @@ export function PrivacyPage() {
               doesn&apos;t lose your spot.
             </p>
             <p className="text-sm leading-relaxed text-[#B3BDB8]">
-              Live answers and scores exist only in server memory during the game and are cleared
-              when the game ends or the server restarts.
+              Active game room state (player nicknames, scores, and answers) is temporarily
+              persisted for reconnect resilience during a live game and is automatically deleted
+              when the game ends or expires after 24 hours.
             </p>
           </section>
         </div>
