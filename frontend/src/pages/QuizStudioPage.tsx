@@ -20,6 +20,7 @@ import {
   Plus,
   SearchCheck,
   Shield,
+  ShieldOff,
   Sparkles,
   Square,
   Trash2,
@@ -47,6 +48,14 @@ import {
   runBatchedSubmissionAudit,
   type SpotifyAuditProgress,
 } from '../utils/submissionAudit';
+import {
+  createInitialSubmissionInspectState,
+  getSubmissionsHelperText,
+  openSubmissionForEdit,
+  removeSubmissionFromInspectState,
+  setSubmissionSpoilerShield,
+  toggleSubmissionRowExpanded,
+} from '../utils/submissionSpoilerShield';
 import { SubmissionDetailsPanel } from '../components/SubmissionDetailsPanel';
 import {
   CATEGORY_LABELS,
@@ -144,6 +153,18 @@ function maskSpoilerSubtitle(subtitle: string | null | undefined, spoilerShield:
   return subtitle;
 }
 
+function MaskedStatPill({ widthClass }: { widthClass: string }) {
+  return (
+    <span className="inline-flex items-center">
+      <span
+        aria-hidden="true"
+        className={`inline-block h-3.5 ${widthClass} select-none rounded-full border border-[#F5B82E]/20 bg-[#1D2226]`}
+      />
+      <span className="sr-only">Hidden by Spoiler Shield</span>
+    </span>
+  );
+}
+
 type PendingDestructiveAction =
   | { kind: 'purge' }
   | { kind: 'delete_submission'; submission: Submission }
@@ -209,9 +230,9 @@ export function QuizStudioPage() {
     };
   }, [mixInfoOpen, closeMixInfo]);
 
-  // Submission inspect/edit state
-  const [expandedSubIds, setExpandedSubIds] = useState<Record<string, boolean>>({});
-  const [editingSubId, setEditingSubId] = useState<string | null>(null);
+  // Submission inspect/edit & spoiler shield state
+  const [submissionInspect, setSubmissionInspect] = useState(createInitialSubmissionInspectState);
+  const { shielded: submissionsShielded, expandedSubIds, editingSubId } = submissionInspect;
 
   // Data check & Spotify verify state
   const [auditOpen, setAuditOpen] = useState(false);
@@ -419,8 +440,7 @@ export function QuizStudioPage() {
         const res = await api.purgeSubmissions(quiz.id);
         activeAuditRunRef.current += 1;
         setSubmissions([]);
-        setExpandedSubIds({});
-        setEditingSubId(null);
+        setSubmissionInspect((prev) => ({ ...prev, expandedSubIds: {}, editingSubId: null }));
         setAuditReport(null);
         setAuditOpen(false);
         setAuditing(false);
@@ -431,12 +451,7 @@ export function QuizStudioPage() {
         const { submission } = pendingAction;
         await api.deleteSubmission(quiz.id, submission.id);
         setSubmissions((prev) => prev.filter((item) => item.id !== submission.id));
-        setExpandedSubIds((prev) => {
-          const next = { ...prev };
-          delete next[submission.id];
-          return next;
-        });
-        if (editingSubId === submission.id) setEditingSubId(null);
+        setSubmissionInspect((prev) => removeSubmissionFromInspectState(prev, submission.id));
       } else if (pendingAction.kind === 'delete_question') {
         const { question } = pendingAction;
         await api.deleteQuestion(quiz.id, question.id);
@@ -592,8 +607,7 @@ export function QuizStudioPage() {
   function handleEditSubmissionFromAudit(submissionId: string) {
     setError('');
     setNotice('');
-    setExpandedSubIds((prev) => ({ ...prev, [submissionId]: true }));
-    setEditingSubId(submissionId);
+    setSubmissionInspect((prev) => openSubmissionForEdit(prev, submissionId));
     requestAnimationFrame(() => {
       document
         .getElementById(`sub-row-${submissionId}`)
@@ -602,13 +616,7 @@ export function QuizStudioPage() {
   }
 
   function toggleSubmissionExpanded(subId: string) {
-    setExpandedSubIds((prev) => {
-      const nextOpen = !prev[subId];
-      if (!nextOpen && editingSubId === subId) {
-        setEditingSubId(null);
-      }
-      return { ...prev, [subId]: nextOpen };
-    });
+    setSubmissionInspect((prev) => toggleSubmissionRowExpanded(prev, subId));
   }
 
   async function handleFileSelect(e: ChangeEvent<HTMLInputElement>) {
@@ -1043,10 +1051,42 @@ export function QuizStudioPage() {
                     Collected Submissions ({submissions.length})
                   </h2>
                   <p className="text-sm text-[#B3BDB8]">
-                    Click any row to inspect all 17 fields or fix typos before generating questions.
+                    {getSubmissionsHelperText(submissionsShielded)}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={submissionsShielded}
+                    onClick={() =>
+                      setSubmissionInspect((prev) =>
+                        setSubmissionSpoilerShield(prev, !prev.shielded)
+                      )
+                    }
+                    className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F5B82E] ${
+                      submissionsShielded
+                        ? 'border-[#F5B82E]/50 bg-[#F5B82E]/12 text-[#F5B82E] hover:border-[#F5B82E]/80 hover:bg-[#F5B82E]/18'
+                        : 'border-[#2A3137] bg-[#1D2226] text-[#B3BDB8] hover:border-[#3D474F] hover:bg-[#23292E] hover:text-[#F5F7F5]'
+                    }`}
+                  >
+                    {submissionsShielded ? (
+                      <Shield className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ShieldOff className="h-4 w-4 shrink-0 text-[#8B9690]" aria-hidden="true" />
+                    )}
+                    <span>Spoiler Shield</span>
+                    <span
+                      aria-hidden="true"
+                      className={`rounded px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
+                        submissionsShielded
+                          ? 'bg-[#F5B82E]/20 text-[#F5B82E]'
+                          : 'bg-[#0B0D0E]/80 text-[#8B9690]'
+                      }`}
+                    >
+                      {submissionsShielded ? 'On' : 'Off'}
+                    </span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1355,51 +1395,89 @@ export function QuizStudioPage() {
                     </thead>
                     <tbody className="divide-y divide-[#2A3137]">
                       {submissions.map((s) => {
-                        const isExpanded = Boolean(expandedSubIds[s.id]);
+                        const isExpanded = !submissionsShielded && Boolean(expandedSubIds[s.id]);
                         const panelId = `sub-details-${s.id}`;
                         return (
                           <Fragment key={s.id}>
                             <tr
                               id={`sub-row-${s.id}`}
-                              onClick={() => toggleSubmissionExpanded(s.id)}
-                              className={`cursor-pointer hover:bg-[#1D2226]/60 ${
-                                isExpanded ? 'bg-[#1D2226]/40' : ''
-                              }`}
+                              onClick={
+                                submissionsShielded
+                                  ? undefined
+                                  : () => toggleSubmissionExpanded(s.id)
+                              }
+                              className={
+                                submissionsShielded
+                                  ? 'hover:bg-[#1D2226]/30'
+                                  : `cursor-pointer hover:bg-[#1D2226]/60 ${
+                                      isExpanded ? 'bg-[#1D2226]/40' : ''
+                                    }`
+                              }
                             >
                               <td className="py-3 pr-4 font-semibold">
-                                <button
-                                  type="button"
-                                  aria-expanded={isExpanded}
-                                  aria-controls={panelId}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    toggleSubmissionExpanded(s.id);
-                                  }}
-                                  className="inline-flex items-center gap-2 rounded text-left font-semibold text-[#F5F7F5] hover:text-[#1ED760] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1ED760]"
-                                >
-                                  {isExpanded ? (
-                                    <ChevronDown
-                                      className="h-4 w-4 shrink-0 text-[#1ED760]"
-                                      aria-hidden="true"
-                                    />
-                                  ) : (
-                                    <ChevronRight
-                                      className="h-4 w-4 shrink-0 text-[#8B9690]"
-                                      aria-hidden="true"
-                                    />
-                                  )}
-                                  <span>{s.nickname}</span>
-                                </button>
+                                {submissionsShielded ? (
+                                  <span className="text-[#F5F7F5]">{s.nickname}</span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    aria-expanded={isExpanded}
+                                    aria-controls={panelId}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleSubmissionExpanded(s.id);
+                                    }}
+                                    className="inline-flex items-center gap-2 rounded text-left font-semibold text-[#F5F7F5] hover:text-[#1ED760] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1ED760]"
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronDown
+                                        className="h-4 w-4 shrink-0 text-[#1ED760]"
+                                        aria-hidden="true"
+                                      />
+                                    ) : (
+                                      <ChevronRight
+                                        className="h-4 w-4 shrink-0 text-[#8B9690]"
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                    <span>{s.nickname}</span>
+                                  </button>
+                                )}
                               </td>
-                              <td className="py-3 pr-4 text-[#B3BDB8]">{s.top_songs[0] ?? '—'}</td>
-                              <td className="py-3 pr-4 text-[#B3BDB8]">{s.top_artists[0] ?? '—'}</td>
+                              <td className="py-3 pr-4 text-[#B3BDB8]">
+                                {submissionsShielded ? (
+                                  <MaskedStatPill widthClass="w-28" />
+                                ) : (
+                                  (s.top_songs[0] ?? '—')
+                                )}
+                              </td>
+                              <td className="py-3 pr-4 text-[#B3BDB8]">
+                                {submissionsShielded ? (
+                                  <MaskedStatPill widthClass="w-24" />
+                                ) : (
+                                  (s.top_artists[0] ?? '—')
+                                )}
+                              </td>
                               <td className="tabular-nums-mono py-3 pr-4 text-[#B3BDB8]">
-                                {s.minutes_listened?.toLocaleString() ?? '—'}
+                                {submissionsShielded ? (
+                                  <MaskedStatPill widthClass="w-14" />
+                                ) : (
+                                  (s.minutes_listened?.toLocaleString() ?? '—')
+                                )}
                               </td>
                               <td className="tabular-nums-mono py-3 pr-4 text-[#B3BDB8]">
-                                {s.listening_age ?? '—'}
+                                {submissionsShielded ? (
+                                  <MaskedStatPill widthClass="w-10" />
+                                ) : (
+                                  (s.listening_age ?? '—')
+                                )}
                               </td>
-                              <td className="py-3 pr-4 text-[#B3BDB8]">{s.sound_status ?? '—'}</td>
+                              <td className="py-3 pr-4 text-[#B3BDB8]">
+                                {submissionsShielded ? (
+                                  <MaskedStatPill widthClass="w-24" />
+                                ) : (
+                                  (s.sound_status ?? '—')
+                                )}
+                              </td>
                               <td className="py-3">
                                 <button
                                   type="button"
@@ -1428,14 +1506,25 @@ export function QuizStudioPage() {
                                     onStartEdit={() => {
                                       setError('');
                                       setNotice('');
-                                      setEditingSubId(s.id);
+                                      setSubmissionInspect((prev) => ({
+                                        ...prev,
+                                        editingSubId: s.id,
+                                      }));
                                     }}
-                                    onCancelEdit={() => setEditingSubId(null)}
+                                    onCancelEdit={() =>
+                                      setSubmissionInspect((prev) => ({
+                                        ...prev,
+                                        editingSubId: null,
+                                      }))
+                                    }
                                     onSaved={(updated) => {
                                       setSubmissions((prev) =>
                                         prev.map((item) => (item.id === updated.id ? updated : item))
                                       );
-                                      setEditingSubId(null);
+                                      setSubmissionInspect((prev) => ({
+                                        ...prev,
+                                        editingSubId: null,
+                                      }));
                                       setNotice(`Saved changes for ${updated.nickname}.`);
                                     }}
                                     onCopiedToQuiz={(targetTitle, res) => {
