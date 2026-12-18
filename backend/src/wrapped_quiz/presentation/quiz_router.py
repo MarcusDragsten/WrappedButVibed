@@ -21,6 +21,7 @@ from wrapped_quiz.presentation.deps import (
     get_quiz_service,
     get_spotify_client,
     require_host,
+    resolve_catalog_access_token,
 )
 from wrapped_quiz.presentation.schemas import (
     AuditSubmissionsRequestSchema,
@@ -171,25 +172,28 @@ async def audit_submissions(
     spotify: SpotifyClient = Depends(get_spotify_client),
 ) -> SubmissionAuditResponseSchema:
     try:
-        has_token = bool(host.spotify_access_token)
+        has_catalog = bool(host.spotify_access_token) or spotify.has_client_credentials
         verify_spotify = (
-            body.verify_spotify if body and body.verify_spotify is not None else has_token
+            body.verify_spotify if body and body.verify_spotify is not None else has_catalog
         )
         track_searcher: TrackSearcher | None = None
-        if verify_spotify and host.spotify_access_token:
-            access_token = host.spotify_access_token
+        catalog_available = has_catalog
+        if verify_spotify and has_catalog:
+            access_token = await resolve_catalog_access_token(host, spotify)
+            if access_token:
+                async def _search_tracks(query: str) -> list[TrackRef]:
+                    return await spotify.search_tracks(access_token, query, limit=10)
 
-            async def _search_tracks(query: str) -> list[TrackRef]:
-                return await spotify.search_tracks(access_token, query, limit=10)
-
-            track_searcher = _search_tracks
+                track_searcher = _search_tracks
+            else:
+                catalog_available = False
 
         report = await service.audit_submissions(
             quiz_id,
             host.host_id,
             track_searcher=track_searcher,
             verify_spotify=verify_spotify,
-            spotify_connected=has_token,
+            spotify_connected=catalog_available,
             submission_ids=body.submission_ids if body else None,
         )
         return SubmissionAuditResponseSchema.from_domain(report)
@@ -385,13 +389,13 @@ async def generate_questions(
                 raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
         track_searcher: TrackSearcher | None = None
-        if body.auto_search_spotify and host.spotify_access_token:
-            access_token = host.spotify_access_token
+        if body.auto_search_spotify:
+            access_token = await resolve_catalog_access_token(host, spotify)
+            if access_token:
+                async def _search_tracks(query: str) -> list[TrackRef]:
+                    return await spotify.search_tracks(access_token, query, limit=10)
 
-            async def _search_tracks(query: str) -> list[TrackRef]:
-                return await spotify.search_tracks(access_token, query, limit=10)
-
-            track_searcher = _search_tracks
+                track_searcher = _search_tracks
 
         qs = await service.generate_questions(
             quiz_id,

@@ -59,7 +59,7 @@ src/wrapped_quiz/
 Authentication is **host-only** — players never log in or connect Spotify.
 
 - **Auth flow**: OAuth 2.0 Authorization Code with PKCE (`S256`). PKCE verifiers (`oauth_states`) and access/refresh tokens (`host_sessions`) are encrypted at rest with `TokenCipher`. Host sessions use an `HttpOnly`, `SameSite=Lax` cookie (`Secure` when `PUBLIC_BASE_URL` uses `https://`), with automatic token refresh in `presentation/deps.py`.
-- **Access control & dev mode**: Optional `HOST_SPOTIFY_IDS` restricts hosting to specific Spotify user IDs. When `DEV_HOST_PASSPHRASE` is non-empty, `POST /api/auth/dev-login` enables local hosting without Spotify credentials.
+- **Access control & dev mode**: Optional `HOST_SIGNUP_CODE` requires an invite code for new Host Account registrations. When `DEV_HOST_PASSPHRASE` is non-empty, `POST /api/auth/dev-login` enables local hosting without Spotify credentials.
 - **Scopes**: `streaming`, `user-modify-playback-state`, `user-read-playback-state`, `playlist-read-private`, `playlist-read-collaborative`, `playlist-modify-private`.
 - **2026 Web API endpoints**:
   - `GET /me/playlists` and `GET /playlists/{id}/items` (supports both the Feb 2026 `item` key and legacy `track` key).

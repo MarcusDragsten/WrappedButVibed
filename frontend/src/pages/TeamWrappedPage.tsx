@@ -37,6 +37,7 @@ import {
 } from 'lucide-react';
 import { api, HttpError } from '../api/client';
 import { QrCodeBox } from '../components/QrCodeBox';
+import { usePreviewAudioPlayer } from '../hooks/usePreviewAudioPlayer';
 import { useSpotifyPlayer } from '../hooks/useSpotifyPlayer';
 import type {
   CreateTeamPlaylistResponse,
@@ -52,8 +53,13 @@ import type {
   SoundStatusSlice,
   TeamWrappedBody,
   TeamWrappedData,
+  TrackRef,
 } from '../types/models';
-import { safeSpotifyImageUrl, spotifyOpenLink } from '../utils/spotifyPlayback';
+import {
+  safePreviewAudioUrl,
+  safeSpotifyImageUrl,
+  spotifyOpenLink,
+} from '../utils/spotifyPlayback';
 import {
   formatCompactNumber,
   layoutDonutSegments,
@@ -2058,6 +2064,11 @@ interface MixtapeSectionProps {
   player?: ReturnType<typeof useSpotifyPlayer>;
   activeTrackUri?: string | null;
   onSelectTrack?: (uri: string) => void;
+  previewPlayer?: ReturnType<typeof usePreviewAudioPlayer>;
+  activePreviewEntryId?: string | null;
+  previewBusyEntryId?: string | null;
+  previewNotice?: string;
+  onSelectPreviewEntry?: (entry: MixtapeEntry, track: TrackRef | null) => void;
   readOnly?: boolean;
 }
 
@@ -2073,6 +2084,11 @@ function SlideOfficeMixtape({
   player,
   activeTrackUri = null,
   onSelectTrack,
+  previewPlayer,
+  activePreviewEntryId = null,
+  previewBusyEntryId = null,
+  previewNotice = '',
+  onSelectPreviewEntry,
   readOnly = false,
 }: MixtapeSectionProps) {
   const [creatingPlaylist, setCreatingPlaylist] = useState(false);
@@ -2103,6 +2119,13 @@ function SlideOfficeMixtape({
     }
     return null;
   }, [activeTrackUri, entries, readOnly, resolvedBySubId]);
+
+  const activePreviewEntry = useMemo(() => {
+    if (readOnly || spotifyConnected || !activePreviewEntryId) return null;
+    const entry = entries.find((e) => e.submission_id === activePreviewEntryId);
+    if (!entry) return null;
+    return { entry, resolved: resolvedBySubId[entry.submission_id] };
+  }, [activePreviewEntryId, entries, readOnly, resolvedBySubId, spotifyConnected]);
 
   const handleCreatePlaylist = async () => {
     if (readOnly || !quizId) return;
@@ -2205,15 +2228,38 @@ function SlideOfficeMixtape({
                   )}
                 </button>
               </>
-            ) : spotifyConfigured ? (
-              <a
-                href="/api/auth/spotify/login"
-                className="inline-flex items-center gap-2 rounded-xl border border-[#1ED760]/40 bg-[#1ED760]/12 px-4 py-2.5 text-xs font-bold text-[#1ED760] hover:bg-[#1ED760]/20"
-              >
-                <Disc3 className="h-4 w-4" aria-hidden="true" />
-                Connect Spotify for Playback &amp; Playlist Export
-              </a>
-            ) : null}
+            ) : (
+              <>
+                {previewPlayer && (
+                  <div className="inline-flex items-center gap-2.5 rounded-xl border border-[#1ED760]/35 bg-[#1ED760]/10 px-3.5 py-2 text-xs font-bold text-[#1ED760]">
+                    <span className="h-2 w-2 rounded-full bg-[#1ED760]" aria-hidden="true" />
+                    30s Preview Audio
+                    <label className="ml-1 inline-flex items-center gap-1.5 text-[#B3BDB8]">
+                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={previewPlayer.volume}
+                        aria-label="Preview audio volume"
+                        onChange={(e) => previewPlayer.setVolume(Number(e.target.value))}
+                        className="w-16 accent-[#1ED760]"
+                      />
+                    </label>
+                  </div>
+                )}
+                {spotifyConfigured && (
+                  <a
+                    href="/api/auth/spotify/login"
+                    className="inline-flex items-center gap-2 rounded-xl border border-[#1ED760]/40 bg-[#1ED760]/12 px-4 py-2.5 text-xs font-bold text-[#1ED760] hover:bg-[#1ED760]/20"
+                  >
+                    <Disc3 className="h-4 w-4" aria-hidden="true" />
+                    Connect Spotify for Full Playback &amp; Playlist Export
+                  </a>
+                )}
+              </>
+            )}
           </div>
         )}
       </div>
@@ -2249,6 +2295,66 @@ function SlideOfficeMixtape({
                 <span>{player.playbackError || player.statusMessage}</span>
               </div>
             )}
+
+          {!spotifyConnected && (previewNotice || previewPlayer?.error) && (
+            <div className="flex items-center gap-2 rounded-2xl border border-[#F5B82E]/35 bg-[#F5B82E]/10 px-4 py-3 text-xs text-[#F5B82E]">
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{previewNotice || previewPlayer?.error}</span>
+            </div>
+          )}
+
+          {activePreviewEntry && previewPlayer && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#1ED760]/40 bg-[#14171A] px-4 py-3">
+              <div className="flex min-w-0 items-center gap-3">
+                {safeSpotifyImageUrl(activePreviewEntry.resolved?.track?.album_image_url) ? (
+                  <img
+                    src={safeSpotifyImageUrl(activePreviewEntry.resolved?.track?.album_image_url) ?? ''}
+                    alt=""
+                    className="h-11 w-11 rounded-lg object-cover"
+                  />
+                ) : (
+                  <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-[#0B0D0E] text-[#1ED760]">
+                    <Disc3 className="h-6 w-6" aria-hidden="true" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#1ED760]">
+                    {previewPlayer.isPaused ? 'Paused' : '30s Preview'} ·{' '}
+                    {activePreviewEntry.entry.nickname}&apos;s #1 Song
+                  </div>
+                  <div className="truncate text-sm font-bold text-[#F5F7F5]">
+                    {activePreviewEntry.resolved?.track?.name ?? activePreviewEntry.entry.top_song}
+                    {(activePreviewEntry.resolved?.track?.artist ||
+                      activePreviewEntry.entry.top_artist) && (
+                      <span className="font-normal text-[#B3BDB8]">
+                        {' '}
+                        —{' '}
+                        {activePreviewEntry.resolved?.track?.artist ??
+                          activePreviewEntry.entry.top_artist}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void previewPlayer.togglePlay()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1ED760] px-3.5 py-2 text-xs font-bold text-[#071A0D] hover:bg-[#19C255]"
+              >
+                {previewPlayer.isPaused ? (
+                  <>
+                    <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    Resume
+                  </>
+                ) : (
+                  <>
+                    <Pause className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    Pause
+                  </>
+                )}
+              </button>
+            </div>
+          )}
 
           {activeEntry && player && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#1ED760]/40 bg-[#14171A] px-4 py-3">
@@ -2380,14 +2486,39 @@ function SlideOfficeMixtape({
             const safeAlbumThumb = safeSpotifyImageUrl(resolved?.album_image_url);
             const albumThumbUrl = safeAlbumThumb && safeAlbumThumb !== coverUrl ? safeAlbumThumb : null;
             const isActiveTrack = Boolean(!readOnly && track?.uri && activeTrackUri === track.uri);
-            const isPlaying = Boolean(isActiveTrack && player && !player.isPaused);
-            const canPlayInBrowser =
+            const isPlayingSpotify = Boolean(isActiveTrack && player && !player.isPaused);
+            const canPlaySpotify =
               !readOnly &&
               Boolean(onSelectTrack) &&
               Boolean(player) &&
               spotifyConnected &&
               Boolean(track?.uri) &&
               player?.status !== 'non_premium';
+            const canPlayPreview =
+              !readOnly &&
+              !spotifyConnected &&
+              Boolean(onSelectPreviewEntry) &&
+              Boolean(previewPlayer) &&
+              Boolean(track?.name || entry.top_song);
+            const isPreviewActive = Boolean(
+              canPlayPreview && activePreviewEntryId === entry.submission_id
+            );
+            const isPlayingPreview = Boolean(
+              isPreviewActive && previewPlayer && !previewPlayer.isPaused
+            );
+            const isCardBusy = Boolean(
+              canPlayPreview && previewBusyEntryId === entry.submission_id
+            );
+            const isCardActive = isActiveTrack || isPreviewActive;
+            const isPlaying = isPlayingSpotify || isPlayingPreview;
+            const canPlayInBrowser = canPlaySpotify || canPlayPreview;
+            const handleCardPlay = () => {
+              if (canPlaySpotify && track && onSelectTrack) {
+                onSelectTrack(track.uri);
+              } else if (canPlayPreview && onSelectPreviewEntry) {
+                onSelectPreviewEntry(entry, track);
+              }
+            };
             const fallbackSearchQuery = [entry.top_song, entry.top_artist]
               .filter(Boolean)
               .join(' ');
@@ -2401,7 +2532,7 @@ function SlideOfficeMixtape({
               <article
                 key={entry.submission_id}
                 className={`group flex flex-col overflow-hidden rounded-2xl border bg-[#14171A] transition-colors ${
-                  isActiveTrack
+                  isCardActive
                     ? 'border-[#1ED760] shadow-[0_0_28px_rgba(30,215,96,0.18)]'
                     : 'border-[#2A3137] hover:border-[#3D474F]'
                 }`}
@@ -2443,22 +2574,25 @@ function SlideOfficeMixtape({
                   </div>
 
                   {/* Click-to-play overlay button */}
-                  {canPlayInBrowser && track && onSelectTrack && (
+                  {canPlayInBrowser && (
                     <button
                       type="button"
-                      onClick={() => onSelectTrack(track.uri)}
+                      disabled={isCardBusy}
+                      onClick={handleCardPlay}
                       aria-label={
                         isPlaying
-                          ? `Pause ${track.name} (${entry.nickname})`
-                          : `Play ${track.name} (${entry.nickname})`
+                          ? `Pause ${track?.name ?? entry.top_song ?? 'song'} (${entry.nickname})`
+                          : `Play ${track?.name ?? entry.top_song ?? 'song'} (${entry.nickname})`
                       }
-                      className={`absolute bottom-3 right-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#1ED760] text-[#071A0D] shadow-lg transition-transform hover:scale-105 ${
-                        isActiveTrack
+                      className={`absolute bottom-3 right-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#1ED760] text-[#071A0D] shadow-lg transition-transform hover:scale-105 disabled:opacity-60 ${
+                        isCardActive
                           ? 'opacity-100'
                           : 'opacity-95 sm:opacity-90 sm:group-hover:opacity-100'
                       }`}
                     >
-                      {isPlaying ? (
+                      {isCardBusy ? (
+                        <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                      ) : isPlaying ? (
                         <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
                       ) : (
                         <Play className="ml-0.5 h-5 w-5 fill-current" aria-hidden="true" />
@@ -2506,17 +2640,23 @@ function SlideOfficeMixtape({
                   )}
 
                   <div className="flex items-center justify-between gap-2 pt-1">
-                    {canPlayInBrowser && track && onSelectTrack ? (
+                    {canPlayInBrowser ? (
                       <button
                         type="button"
-                        onClick={() => onSelectTrack(track.uri)}
-                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold ${
+                        disabled={isCardBusy}
+                        onClick={handleCardPlay}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold disabled:opacity-60 ${
                           isPlaying
                             ? 'bg-[#1ED760]/15 text-[#1ED760]'
                             : 'bg-[#1D2226] text-[#F5F7F5] hover:bg-[#2A3137]'
                         }`}
                       >
-                        {isPlaying ? (
+                        {isCardBusy ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            Loading…
+                          </>
+                        ) : isPlaying ? (
                           <>
                             <Pause className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
                             Playing
@@ -2524,7 +2664,7 @@ function SlideOfficeMixtape({
                         ) : (
                           <>
                             <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                            Play
+                            {canPlayPreview ? 'Preview' : 'Play'}
                           </>
                         )}
                       </button>
@@ -2988,6 +3128,11 @@ function TeamWrappedShell({
             <SlideOfficeMixtape {...mixtapeProps} />
           </div>
         )}
+        <div className="mt-8 border-t border-[#2A3137] pt-5 text-center text-xs text-[#8B9690]">
+          <Link to="/privacy" className="underline underline-offset-4 hover:text-[#F5F7F5]">
+            Privacy Notice
+          </Link>
+        </div>
       </main>
     </div>
   );
@@ -3006,6 +3151,7 @@ export function TeamWrappedPage() {
 
   // Spotify connection & Office Mixtape background resolution state
   const [spotifyConnected, setSpotifyConnected] = useState(false);
+  const [spotifyCatalogAvailable, setSpotifyCatalogAvailable] = useState(false);
   const [spotifyConfigured, setSpotifyConfigured] = useState(false);
   const [resolvedMixtape, setResolvedMixtape] = useState<Record<string, ResolvedMixtapeItem>>({});
   const [resolvingProgress, setResolvingProgress] = useState<{
@@ -3017,6 +3163,13 @@ export function TeamWrappedPage() {
   const player = useSpotifyPlayer();
   const [activeTrackUri, setActiveTrackUri] = useState<string | null>(null);
   const pendingPlayUriRef = useRef<string | null>(null);
+
+  const previewPlayer = usePreviewAudioPlayer();
+  const [activePreviewEntryId, setActivePreviewEntryId] = useState<string | null>(null);
+  const [previewBusyEntryId, setPreviewBusyEntryId] = useState<string | null>(null);
+  const [previewNotice, setPreviewNotice] = useState('');
+  const previewUrlCacheRef = useRef<Map<string, string | null>>(new Map());
+  const previewReqSeqRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -3036,7 +3189,13 @@ export function TeamWrappedPage() {
       .getAuthMe()
       .then((auth) => {
         if (active) {
-          setSpotifyConnected(Boolean(auth.host?.spotify_connected));
+          const connected = Boolean(auth.host?.spotify_connected);
+          setSpotifyConnected(connected);
+          setSpotifyCatalogAvailable(
+            Boolean(
+              auth.host?.spotify_catalog_available ?? auth.spotify_catalog_available ?? connected
+            )
+          );
           setSpotifyConfigured(auth.spotify_configured);
         }
       })
@@ -3051,7 +3210,7 @@ export function TeamWrappedPage() {
 
   // Resolve mixtape tracks & album covers in small batches of 5 so Render Free never times out
   useEffect(() => {
-    if (!data || !spotifyConnected || data.mixtape_entries.length === 0) return;
+    if (!data || !spotifyCatalogAvailable || data.mixtape_entries.length === 0) return;
 
     const targetIds = data.mixtape_entries
       .filter((e) => Boolean(e.top_song || e.top_album))
@@ -3084,7 +3243,7 @@ export function TeamWrappedPage() {
             break;
           }
           if (!res.spotify_connected) {
-            setSpotifyConnected(false);
+            setSpotifyCatalogAvailable(false);
             break;
           }
         } catch {
@@ -3100,7 +3259,7 @@ export function TeamWrappedPage() {
     return () => {
       active = false;
     };
-  }, [data, quizId, spotifyConnected]);
+  }, [data, quizId, spotifyCatalogAvailable]);
 
   // Auto-start queued track as soon as Web Playback SDK finishes connecting after a click
   useEffect(() => {
@@ -3133,6 +3292,65 @@ export function TeamWrappedPage() {
       }
     },
     [activeTrackUri, player]
+  );
+
+  const handleSelectPreviewEntry = useCallback(
+    async (entry: MixtapeEntry, track: TrackRef | null) => {
+      previewPlayer.unlockAudio();
+      setPreviewNotice('');
+
+      if (activePreviewEntryId === entry.submission_id && previewPlayer.currentUrl) {
+        await previewPlayer.togglePlay(previewPlayer.currentUrl);
+        return;
+      }
+
+      let title = track?.name?.trim() ?? '';
+      let artist = track?.artist?.trim() ?? '';
+      if (!title && entry.top_song) {
+        const parts = entry.top_song.split(/\s+[-–—]\s+/);
+        if (parts.length >= 2) {
+          title = parts[0].trim();
+          artist = parts.slice(1).join(' - ').trim();
+        } else {
+          title = entry.top_song.trim();
+          artist = entry.top_artist?.trim() ?? '';
+        }
+      }
+      if (!title) return;
+
+      const cacheKey = `${title.toLowerCase()}::${artist.toLowerCase()}`;
+      const seq = ++previewReqSeqRef.current;
+      setPreviewBusyEntryId(entry.submission_id);
+
+      try {
+        let safeUrl: string | null;
+        if (previewUrlCacheRef.current.has(cacheKey)) {
+          safeUrl = previewUrlCacheRef.current.get(cacheKey) ?? null;
+        } else {
+          const res = await api.getAudioPreview(title, artist);
+          safeUrl = safePreviewAudioUrl(res.preview_url);
+          previewUrlCacheRef.current.set(cacheKey, safeUrl);
+        }
+        if (previewReqSeqRef.current !== seq) return;
+        if (!safeUrl) {
+          setPreviewNotice(
+            `No 30s preview clip found for "${title}" — click Spotify on the card to open it.`
+          );
+          return;
+        }
+        setActivePreviewEntryId(entry.submission_id);
+        await previewPlayer.playUrl(safeUrl);
+      } catch {
+        if (previewReqSeqRef.current === seq) {
+          setPreviewNotice(`Could not load 30s preview for "${title}" — open it in Spotify instead.`);
+        }
+      } finally {
+        if (previewReqSeqRef.current === seq) {
+          setPreviewBusyEntryId(null);
+        }
+      }
+    },
+    [activePreviewEntryId, previewPlayer]
   );
 
   const handleEnableShare = useCallback(async () => {
@@ -3201,6 +3419,13 @@ export function TeamWrappedPage() {
           player,
           activeTrackUri,
           onSelectTrack: handleSelectMixtapeTrack,
+          previewPlayer,
+          activePreviewEntryId,
+          previewBusyEntryId,
+          previewNotice,
+          onSelectPreviewEntry: (entry, track) => {
+            void handleSelectPreviewEntry(entry, track);
+          },
         }}
         headerLeft={
           <Link

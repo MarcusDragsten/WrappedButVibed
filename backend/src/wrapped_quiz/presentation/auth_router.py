@@ -1,16 +1,31 @@
 from __future__ import annotations
 
+import re
 import secrets
+import uuid
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy import delete
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wrapped_quiz.infrastructure.config import Settings
-from wrapped_quiz.infrastructure.db import HostSessionORM, OAuthStateORM
-from wrapped_quiz.infrastructure.security import TokenCipher
+from wrapped_quiz.infrastructure.db import (
+    HostAccountORM,
+    HostSessionORM,
+    OAuthStateORM,
+    QuestionORM,
+    QuizORM,
+    SubmissionORM,
+)
+from wrapped_quiz.infrastructure.security import (
+    SlidingWindowRateLimiter,
+    TokenCipher,
+    hash_password,
+    verify_password,
+)
 from wrapped_quiz.infrastructure.spotify import (
     SpotifyAPIError,
     SpotifyClient,
@@ -20,15 +35,58 @@ from wrapped_quiz.presentation.deps import (
     SESSION_COOKIE,
     HostPrincipal,
     get_app_settings,
+    get_auth_rate_limiter,
     get_cipher,
     get_db_session,
     get_optional_host,
     get_spotify_client,
     require_host,
 )
-from wrapped_quiz.presentation.schemas import DevLoginSchema
+from wrapped_quiz.presentation.schemas import (
+    DevLoginSchema,
+    HostLoginSchema,
+    HostRegisterSchema,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+_USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,39}$")
+
+
+def _normalize_username(raw: str) -> str:
+    clean = raw.strip().lower()
+    if "@" in clean:
+        raise ValueError("Use a username handle, not an email address.")
+    if len(clean) < 3 or len(clean) > 40:
+        raise ValueError("Username must be 3 to 40 characters.")
+    if not _USERNAME_RE.match(clean):
+        raise ValueError(
+            "Username must start with a letter or digit and use only "
+            "letters, digits, '.', '_', or '-'."
+        )
+    return clean
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        # Use the rightmost hop appended by our reverse proxy to avoid spoofed leftmost values.
+        parts = [part.strip() for part in forwarded.split(",") if part.strip()]
+        if parts:
+            return parts[-1]
+    return request.client.host if request.client else "unknown"
+
+
+def _enforce_auth_rate_limit(
+    request: Request, limiter: SlidingWindowRateLimiter
+) -> None:
+    allowed, retry_after = limiter.check(f"auth:{_client_ip(request)}")
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many authentication attempts. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
 
 
 def _set_session_cookie(response: Response, session_id: str, settings: Settings) -> None:
@@ -47,7 +105,10 @@ def _set_session_cookie(response: Response, session_id: str, settings: Settings)
 async def get_auth_me(
     host: HostPrincipal | None = Depends(get_optional_host),
     settings: Settings = Depends(get_app_settings),
+    spotify: SpotifyClient = Depends(get_spotify_client),
 ) -> dict:
+    host_connected = bool(host and host.spotify_access_token)
+    catalog_available = host_connected or spotify.has_client_credentials
     return {
         "authenticated": host is not None,
         "host": (
@@ -55,13 +116,135 @@ async def get_auth_me(
                 "host_id": host.host_id,
                 "display_name": host.display_name,
                 "auth_mode": host.auth_mode,
-                "spotify_connected": bool(host.spotify_access_token),
+                "spotify_connected": host_connected,
+                "spotify_catalog_available": catalog_available,
             }
             if host
             else None
         ),
         "spotify_configured": settings.spotify_configured,
+        "spotify_catalog_available": catalog_available,
         "dev_login_enabled": bool(settings.dev_host_passphrase),
+        "signup_invite_required": settings.signup_invite_required,
+    }
+
+
+@router.post("/register", status_code=status.HTTP_201_CREATED)
+async def register_host_account(
+    body: HostRegisterSchema,
+    request: Request,
+    response: Response,
+    db_session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_app_settings),
+    spotify: SpotifyClient = Depends(get_spotify_client),
+    limiter: SlidingWindowRateLimiter = Depends(get_auth_rate_limiter),
+) -> dict:
+    _enforce_auth_rate_limit(request, limiter)
+
+    if settings.signup_invite_required:
+        expected = settings.host_signup_code.strip()
+        provided = body.invite_code.strip()
+        if not provided or not secrets.compare_digest(provided, expected):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="A valid host invite code is required to create an account.",
+            )
+
+    try:
+        username = _normalize_username(body.username)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+
+    existing = await db_session.scalar(
+        select(HostAccountORM).where(HostAccountORM.username == username)
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="That username is already registered.",
+        )
+
+    now = datetime.now(UTC)
+    display_name = body.display_name.strip() or username
+    account = HostAccountORM(
+        id=str(uuid.uuid4()),
+        username=username,
+        display_name=display_name,
+        password_hash=hash_password(body.password),
+        created_at=now,
+    )
+    session_id = secrets.token_urlsafe(32)
+    session_row = HostSessionORM(
+        id=session_id,
+        host_id=f"account:{account.id}",
+        display_name=account.display_name,
+        auth_mode="account",
+        created_at=now,
+    )
+    db_session.add(account)
+    db_session.add(session_row)
+    try:
+        await db_session.commit()
+    except IntegrityError as exc:
+        await db_session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="That username is already registered.",
+        ) from exc
+
+    _set_session_cookie(response, session_id, settings)
+    return {
+        "host_id": session_row.host_id,
+        "username": account.username,
+        "display_name": session_row.display_name,
+        "auth_mode": session_row.auth_mode,
+        "spotify_connected": False,
+        "spotify_catalog_available": spotify.has_client_credentials,
+    }
+
+
+@router.post("/login")
+async def login_host_account(
+    body: HostLoginSchema,
+    request: Request,
+    response: Response,
+    db_session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_app_settings),
+    spotify: SpotifyClient = Depends(get_spotify_client),
+    limiter: SlidingWindowRateLimiter = Depends(get_auth_rate_limiter),
+) -> dict:
+    _enforce_auth_rate_limit(request, limiter)
+
+    username = body.username.strip().lower()
+    account = await db_session.scalar(
+        select(HostAccountORM).where(HostAccountORM.username == username)
+    )
+    if account is None or not verify_password(body.password, account.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or password.",
+        )
+
+    session_id = secrets.token_urlsafe(32)
+    session_row = HostSessionORM(
+        id=session_id,
+        host_id=f"account:{account.id}",
+        display_name=account.display_name,
+        auth_mode="account",
+        created_at=datetime.now(UTC),
+    )
+    db_session.add(session_row)
+    await db_session.commit()
+    _set_session_cookie(response, session_id, settings)
+    return {
+        "host_id": session_row.host_id,
+        "username": account.username,
+        "display_name": session_row.display_name,
+        "auth_mode": session_row.auth_mode,
+        "spotify_connected": False,
+        "spotify_catalog_available": spotify.has_client_credentials,
     }
 
 
@@ -71,6 +254,7 @@ async def dev_login(
     response: Response,
     db_session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_app_settings),
+    spotify: SpotifyClient = Depends(get_spotify_client),
 ) -> dict:
     if not settings.dev_host_passphrase:
         raise HTTPException(
@@ -99,6 +283,7 @@ async def dev_login(
         "display_name": row.display_name,
         "auth_mode": row.auth_mode,
         "spotify_connected": False,
+        "spotify_catalog_available": spotify.has_client_credentials,
     }
 
 
@@ -167,8 +352,6 @@ async def spotify_callback(
         return RedirectResponse(url=f"{dest_base}/host?auth_error=token_exchange_failed")
 
     spotify_id = str(profile.get("id", ""))
-    if settings.allowed_spotify_ids and spotify_id not in settings.allowed_spotify_ids:
-        return RedirectResponse(url=f"{dest_base}/host?auth_error=host_not_allowed")
 
     session_id = secrets.token_urlsafe(32)
     host_row = HostSessionORM(
@@ -210,5 +393,42 @@ async def logout(
             delete(HostSessionORM).where(HostSessionORM.id == host.session_id)
         )
         await db_session.commit()
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return {"ok": True}
+
+
+@router.delete("/account")
+async def delete_host_account(
+    response: Response,
+    host: HostPrincipal = Depends(require_host),
+    db_session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    if host.auth_mode != "account" or not host.host_id.startswith("account:"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only host accounts can be deleted here.",
+        )
+
+    account_id = host.host_id.removeprefix("account:")
+    quiz_ids = list(
+        await db_session.scalars(select(QuizORM.id).where(QuizORM.host_id == host.host_id))
+    )
+    if quiz_ids:
+        # Delete children explicitly so SQLite (PRAGMA foreign_keys off by default) cleans up too.
+        await db_session.execute(
+            delete(SubmissionORM).where(SubmissionORM.quiz_id.in_(quiz_ids))
+        )
+        await db_session.execute(
+            delete(QuestionORM).where(QuestionORM.quiz_id.in_(quiz_ids))
+        )
+        await db_session.execute(delete(QuizORM).where(QuizORM.id.in_(quiz_ids)))
+
+    await db_session.execute(
+        delete(HostSessionORM).where(HostSessionORM.host_id == host.host_id)
+    )
+    await db_session.execute(
+        delete(HostAccountORM).where(HostAccountORM.id == account_id)
+    )
+    await db_session.commit()
     response.delete_cookie(SESSION_COOKIE, path="/")
     return {"ok": True}

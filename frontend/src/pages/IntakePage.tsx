@@ -1079,6 +1079,13 @@ export function IntakePage() {
               </div>
             );
           })()}
+
+        <footer className="border-t border-[#2A3137] pt-5 text-center text-xs text-[#8B9690]">
+          <Link to="/privacy" className="underline underline-offset-4 hover:text-[#F5F7F5]">
+            Privacy Notice
+          </Link>{' '}
+          — your Wrapped stats are stored privately for this quiz host only.
+        </footer>
       </div>
     </div>
   );

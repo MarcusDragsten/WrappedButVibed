@@ -19,7 +19,7 @@ services:
         sync: false
       - key: SPOTIFY_REDIRECT_URI
         sync: false
-      - key: HOST_SPOTIFY_IDS
+      - key: HOST_SIGNUP_CODE
         sync: false
       - key: DEV_HOST_PASSPHRASE
         value: ""

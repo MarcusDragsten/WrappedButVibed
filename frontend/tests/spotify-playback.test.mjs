@@ -10,6 +10,7 @@ import {
   isBenignSpotifySdkError,
   playTrackWithAutoReconnect,
   playTrackWithTransferRetry,
+  safePreviewAudioUrl,
   safeSpotifyImageUrl,
   SPOTIFY_PLAYER_NAME,
   spotifyOpenLink,
@@ -857,3 +858,82 @@ test('shared Spotify player serializes play requests, guards pause, handles auto
   assert.match(hostSrc, /const key = `\$\{q\.id\}:\$\{q\.track\.uri\}`;/);
   assert.doesNotMatch(hostSrc, /\$\{q\.id\}:\$\{q\.track\.uri\}:\$\{spotifyDeviceId\}/);
 });
+
+test('safePreviewAudioUrl allows Apple/mzstatic HTTPS URLs and rejects unsafe schemes, hosts, ports, userinfo, and traversal', () => {
+  assert.equal(
+    safePreviewAudioUrl(
+      'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview116/v4/aa/bb/mzaf_123.plus.aac.p.m4a'
+    ),
+    'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview116/v4/aa/bb/mzaf_123.plus.aac.p.m4a'
+  );
+  assert.equal(
+    safePreviewAudioUrl('https://is1-ssl.mzstatic.com/audio/sample_preview.m4a'),
+    'https://is1-ssl.mzstatic.com/audio/sample_preview.m4a'
+  );
+
+  for (const bad of [
+    null,
+    '',
+    'http://audio-ssl.itunes.apple.com/sample.m4a',
+    'javascript:alert(1)',
+    'data:audio/mpeg;base64,AAAA',
+    'https://evil.example.com/sample.m4a',
+    'https://audio-ssl.itunes.apple.com.evil.com/sample.m4a',
+    'https://apple.com/sample.m4a',
+    'https://mzstatic.com/sample.m4a',
+    'https://audio-ssl.itunes.apple.com:8443/sample.m4a',
+    'https://user@audio-ssl.itunes.apple.com/sample.m4a',
+    'https://audio-ssl.itunes.apple.com/a/../secret.m4a',
+    'https://audio-ssl.itunes.apple.com/sample.m4a?foo=bar',
+  ]) {
+    assert.equal(safePreviewAudioUrl(bad), null, `expected null for ${String(bad)}`);
+  }
+});
+
+test('getDeckAlertMessage handles preview mode and preview playback is wired across HostGamePage, SpotifyPlayerDeck, and HostDashboardPage', () => {
+  // In preview mode, Spotify SDK non_premium/error states are suppressed
+  assert.equal(
+    getDeckAlertMessage({
+      sdkStatus: 'non_premium',
+      sdkMessage: 'Requires Spotify Premium.',
+      playbackError: '',
+      playbackMode: 'preview',
+    }),
+    null
+  );
+
+  // Preview mode surfaces preview playback warnings without Reconnect
+  assert.deepEqual(
+    getDeckAlertMessage({
+      sdkStatus: 'idle',
+      sdkMessage: '',
+      playbackError: 'No 30s preview found for this track — use Open in Spotify.',
+      playbackMode: 'preview',
+    }),
+    {
+      text: 'No 30s preview found for this track — use Open in Spotify.',
+      tone: 'warning',
+      showReconnect: false,
+    }
+  );
+
+  const deckSrc = readFileSync(
+    new URL('../src/components/SpotifyPlayerDeck.tsx', import.meta.url),
+    'utf8'
+  );
+  assert.match(deckSrc, /playbackMode\?\:\s*'spotify' \| 'preview'/);
+  assert.match(deckSrc, /30s Preview/);
+
+  const hostSrc = readFileSync(new URL('../src/pages/HostGamePage.tsx', import.meta.url), 'utf8');
+  assert.match(hostSrc, /usePreviewAudioPlayer/);
+  assert.match(hostSrc, /getGameQuestionPreview/);
+  assert.match(hostSrc, /playbackMode="preview"/);
+
+  const dashSrc = readFileSync(
+    new URL('../src/pages/HostDashboardPage.tsx', import.meta.url),
+    'utf8'
+  );
+  assert.match(dashSrc, /api\.registerHost/);
+  assert.match(dashSrc, /api\.loginHost/);
+});
+

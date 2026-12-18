@@ -28,13 +28,25 @@ class Base(DeclarativeBase):
     pass
 
 
+class HostAccountORM(Base):
+    __tablename__ = "host_accounts"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    username: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    display_name: Mapped[str] = mapped_column(String(120))
+    password_hash: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+
 class HostSessionORM(Base):
     __tablename__ = "host_sessions"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     host_id: Mapped[str] = mapped_column(String(128), index=True)
     display_name: Mapped[str] = mapped_column(String(120))
-    auth_mode: Mapped[str] = mapped_column(String(24))  # "spotify" or "dev"
+    auth_mode: Mapped[str] = mapped_column(String(24))  # "spotify", "account", or "dev"
     access_token_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     refresh_token_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     token_expires_at: Mapped[datetime | None] = mapped_column(

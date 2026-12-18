@@ -9,12 +9,19 @@ export function HostDashboardPage() {
   const [auth, setAuth] = useState<AuthState | null>(null);
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [newTitle, setNewTitle] = useState('');
+  const [accountMode, setAccountMode] = useState<'login' | 'register'>('login');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [accountDisplayName, setAccountDisplayName] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
   const [passphrase, setPassphrase] = useState('');
   const [displayName, setDisplayName] = useState('Quiz Host');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [quizToDelete, setQuizToDelete] = useState<Quiz | null>(null);
   const [deletingQuiz, setDeletingQuiz] = useState(false);
+  const [deleteAccountOpen, setDeleteAccountOpen] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -32,6 +39,34 @@ export function HostDashboardPage() {
   useEffect(() => {
     refresh().catch((err: Error) => setError(err.message));
   }, []);
+
+  async function handleAccountSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      if (accountMode === 'register') {
+        await api.registerHost({
+          username: username.trim(),
+          password,
+          display_name: accountDisplayName.trim(),
+          invite_code: auth?.signup_invite_required ? inviteCode.trim() : undefined,
+        });
+      } else {
+        await api.loginHost({
+          username: username.trim(),
+          password,
+        });
+      }
+      setPassword('');
+      setInviteCode('');
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleDevLogin(e: FormEvent) {
     e.preventDefault();
@@ -96,6 +131,25 @@ export function HostDashboardPage() {
     await refresh();
   }
 
+  async function handleConfirmDeleteAccount() {
+    setError('');
+    setDeletingAccount(true);
+    try {
+      await api.deleteHostAccount();
+      setDeleteAccountOpen(false);
+      setQuizzes([]);
+      setUsername('');
+      setPassword('');
+      setAccountDisplayName('');
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete account.');
+      setDeleteAccountOpen(false);
+    } finally {
+      setDeletingAccount(false);
+    }
+  }
+
   if (!auth) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#0B0D0E] text-[#B3BDB8]">
@@ -130,15 +184,151 @@ export function HostDashboardPage() {
             </div>
           )}
 
+          <form
+            onSubmit={handleAccountSubmit}
+            className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-xl font-bold">Host Account</h2>
+              <div
+                role="tablist"
+                aria-label="Host account mode"
+                className="inline-flex rounded-lg border border-[#2A3137] bg-[#0B0D0E] p-0.5 text-xs font-semibold"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={accountMode === 'login'}
+                  onClick={() => {
+                    setAccountMode('login');
+                    setError('');
+                  }}
+                  className={`rounded-md px-3 py-1.5 transition-colors ${
+                    accountMode === 'login'
+                      ? 'bg-[#1ED760] text-[#071A0D]'
+                      : 'text-[#B3BDB8] hover:text-[#F5F7F5]'
+                  }`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={accountMode === 'register'}
+                  onClick={() => {
+                    setAccountMode('register');
+                    setError('');
+                  }}
+                  className={`rounded-md px-3 py-1.5 transition-colors ${
+                    accountMode === 'register'
+                      ? 'bg-[#1ED760] text-[#071A0D]'
+                      : 'text-[#B3BDB8] hover:text-[#F5F7F5]'
+                  }`}
+                >
+                  Create Account
+                </button>
+              </div>
+            </div>
+            <p className="text-sm text-[#B3BDB8]">
+              {accountMode === 'register'
+                ? 'Create a host account to build quizzes, auto-match songs, and spin 30s audio previews — no Spotify login required.'
+                : 'Sign in with your WrappedButVibed host account to manage your quizzes and host live.'}
+            </p>
+            <div>
+              <label htmlFor="host-username" className="block text-sm text-[#B3BDB8] mb-1">
+                Username
+              </label>
+              <input
+                id="host-username"
+                required
+                minLength={3}
+                maxLength={40}
+                autoComplete="username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="e.g. dj.astrid"
+                className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+              />
+              {accountMode === 'register' && (
+                <p className="mt-1 text-xs text-[#8B9690]">
+                  Handle only (letters, digits, ., _, -) — no email address is collected.
+                </p>
+              )}
+            </div>
+            {accountMode === 'register' && (
+              <div>
+                <label htmlFor="host-display-name" className="block text-sm text-[#B3BDB8] mb-1">
+                  Display Name <span className="text-[#8B9690]">(optional)</span>
+                </label>
+                <input
+                  id="host-display-name"
+                  maxLength={60}
+                  value={accountDisplayName}
+                  onChange={(e) => setAccountDisplayName(e.target.value)}
+                  placeholder="Shown in Host Studio"
+                  className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                />
+              </div>
+            )}
+            {accountMode === 'register' && auth.signup_invite_required && (
+              <div>
+                <label htmlFor="host-invite-code" className="block text-sm text-[#B3BDB8] mb-1">
+                  Invite Code
+                </label>
+                <input
+                  id="host-invite-code"
+                  type="password"
+                  required
+                  maxLength={128}
+                  autoComplete="off"
+                  value={inviteCode}
+                  onChange={(e) => setInviteCode(e.target.value)}
+                  placeholder="Ask the server admin for the host invite code"
+                  className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+                />
+              </div>
+            )}
+            <div>
+              <label htmlFor="host-password" className="block text-sm text-[#B3BDB8] mb-1">
+                Password
+              </label>
+              <input
+                id="host-password"
+                type="password"
+                required
+                minLength={accountMode === 'register' ? 8 : 1}
+                maxLength={128}
+                autoComplete={accountMode === 'register' ? 'new-password' : 'current-password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={accountMode === 'register' ? 'At least 8 characters' : 'Your password'}
+                className="w-full rounded-lg border border-[#3D474F] bg-[#0B0D0E] px-3 py-2.5 text-sm text-[#F5F7F5] focus:border-[#1ED760] focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full rounded-lg bg-[#1ED760] px-5 py-3 text-sm font-bold text-[#071A0D] hover:bg-[#19C255] disabled:opacity-50"
+            >
+              {busy
+                ? accountMode === 'register'
+                  ? 'Creating Account...'
+                  : 'Signing In...'
+                : accountMode === 'register'
+                  ? 'Create Account & Enter Studio'
+                  : 'Sign In'}
+            </button>
+          </form>
+
           {auth.spotify_configured && (
             <div className="rounded-2xl border border-[#2A3137] bg-[#14171A] p-6 space-y-4">
-              <h2 className="text-xl font-bold">Connect Spotify Premium</h2>
+              <h2 className="text-xl font-bold">Continue with Spotify</h2>
               <p className="text-sm text-[#B3BDB8]">
-                Enables playlist import, track search, and in-browser Big Screen playback.
+                Spotify Premium (Allowlisted Hosts — full in-browser playback &amp; playlist export).
               </p>
               <a
                 href="/api/auth/spotify/login"
-                className="flex w-full items-center justify-center rounded-lg bg-[#1ED760] px-5 py-3 text-sm font-bold text-[#071A0D] hover:bg-[#19C255]"
+                className="flex w-full items-center justify-center rounded-lg border border-[#1ED760] bg-[#1D2226] px-5 py-3 text-sm font-bold text-[#1ED760] hover:bg-[#1ED760] hover:text-[#071A0D]"
               >
                 Continue with Spotify
               </a>
@@ -189,6 +379,13 @@ export function HostDashboardPage() {
               </button>
             </form>
           )}
+
+          <footer className="pt-2 text-center text-xs text-[#8B9690]">
+            <Link to="/privacy" className="underline underline-offset-4 hover:text-[#F5F7F5]">
+              Privacy Notice
+            </Link>{' '}
+            — see what data is stored and how to delete it.
+          </footer>
         </div>
       </div>
     );
@@ -204,10 +401,22 @@ export function HostDashboardPage() {
               WrappedButVibed Studio
             </span>
           </Link>
-          <div className="flex items-center gap-4 text-sm">
-            <span className="text-[#B3BDB8]">
-              {auth.host?.display_name}{' '}
-              {auth.host?.spotify_connected ? '(Spotify Connected)' : '(Local Mode)'}
+          <div className="flex items-center gap-3 text-sm">
+            <span className="font-medium text-[#F5F7F5]">{auth.host?.display_name}</span>
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                auth.host?.spotify_connected
+                  ? 'border-[#1ED760]/40 bg-[#1ED760]/12 text-[#1ED760]'
+                  : auth.host?.auth_mode === 'account'
+                    ? 'border-[#3D474F] bg-[#1D2226] text-[#F5F7F5]'
+                    : 'border-[#2A3137] bg-[#0B0D0E] text-[#B3BDB8]'
+              }`}
+            >
+              {auth.host?.spotify_connected
+                ? 'Spotify Connected'
+                : auth.host?.auth_mode === 'account'
+                  ? 'Host Account'
+                  : 'Local Mode'}
             </span>
             <button
               type="button"
@@ -309,6 +518,21 @@ export function HostDashboardPage() {
             ))}
           </div>
         )}
+        <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-[#2A3137] pt-6 text-xs text-[#8B9690]">
+          <Link to="/privacy" className="underline underline-offset-4 hover:text-[#F5F7F5]">
+            Privacy Notice
+          </Link>
+          {auth.host?.auth_mode === 'account' && (
+            <button
+              type="button"
+              onClick={() => setDeleteAccountOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2A3137] px-3 py-1.5 text-xs font-semibold text-[#8B9690] hover:border-[#E84545] hover:text-[#E84545]"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Delete Account
+            </button>
+          )}
+        </footer>
       </main>
 
       <ConfirmDialog
@@ -320,6 +544,17 @@ export function HostDashboardPage() {
         busy={deletingQuiz}
         onConfirm={handleConfirmDeleteQuiz}
         onCancel={() => setQuizToDelete(null)}
+      />
+
+      <ConfirmDialog
+        open={deleteAccountOpen}
+        title="Delete your Host Account?"
+        description="This permanently deletes your host account, all active sessions, all your quizzes, and every collected Wrapped submission. This action cannot be undone."
+        confirmPhrase="DELETE"
+        confirmLabel="Delete Account"
+        busy={deletingAccount}
+        onConfirm={handleConfirmDeleteAccount}
+        onCancel={() => setDeleteAccountOpen(false)}
       />
     </div>
   );
