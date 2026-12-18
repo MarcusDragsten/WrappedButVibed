@@ -20,7 +20,7 @@ export const QUIZ_STUDIO_TOUR_STEPS: readonly TourStep[] = [
     id: 'intake',
     tab: 'data',
     title: "Collect Friends' Wrapped Data",
-    body: 'Share this link or project the QR code so friends can submit their Spotify Wrapped 2026 stats directly — no login required. You can also import a CSV or Excel sheet below.',
+    body: 'Share this link or project the QR code so friends can submit their Spotify Wrapped 2026 stats directly — no login required.',
     tip: 'You need at least 2 submissions to auto-generate a quiz. Use Close Intake once everyone is in.',
     preferredPlacement: 'bottom',
   },

@@ -206,6 +206,9 @@ test('QuizStudioTour and QuizStudioPage wire all 5 data-tour anchors, replay but
     'utf8'
   );
   assert.doesNotMatch(utilsSrc, /\bapi\./);
+  for (const step of QUIZ_STUDIO_TOUR_STEPS) {
+    assert.doesNotMatch(`${step.title} ${step.body} ${step.tip}`, /\b(csv|excel|xlsx|playlist)\b/i);
+  }
 
   const studioSrc = readFileSync(new URL('../src/pages/QuizStudioPage.tsx', import.meta.url), 'utf8');
   assert.match(studioSrc, /<QuizStudioTour/);
