@@ -684,4 +684,220 @@ def test_player_reconnect_and_ping_pong_websockets(tmp_path: Path) -> None:
                 assert p_state["phase"] == "QUESTION_INTRO"
 
 
+def test_copy_submissions_between_quizzes_and_isolation(tmp_path: Path) -> None:
+    app = _make_app(tmp_path)
+    with TestClient(app) as client:
+        assert (
+            client.post(
+                "/api/auth/dev-login",
+                json={"passphrase": "secret-pass", "display_name": "DJ Copy"},
+            ).status_code
+            == 200
+        )
+        quiz1 = client.post("/api/quizzes", json={"title": "Quiz 1"}).json()
+        quiz2 = client.post("/api/quizzes", json={"title": "Quiz 2"}).json()
+        quiz3 = client.post("/api/quizzes", json={"title": "Quiz 3"}).json()
+
+        full_payload = {
+            "nickname": "Astrid",
+            "top_songs": ["Midnight City - M83", "Wait - M83"],
+            "top_song_play_count": 184,
+            "top_artists": ["M83", "The Weeknd"],
+            "top_genres": ["Synthpop", "Indie"],
+            "genres_count": 42,
+            "songs_count": 1200,
+            "artists_count": 310,
+            "minutes_listened": 42000,
+            "top_album": "Hurry Up, We're Dreaming - M83",
+            "top_podcast": "99% Invisible",
+            "intro_track": "Starlight - Muse",
+            "listening_age": 29,
+            "sound_status": "Long-Distance Relationship",
+            "listening_place": "Oslo",
+            "year_as_book": "The Midnight Library",
+            "listening_power": 880,
+            "top_artist_rank_pct": 0.5,
+            "top_artist_global_fan_rank": 12345,
+            "audio_twin_location": "Reykjavik",
+            "audio_twin_gift_song": "Intro - The xx",
+        }
+        s1_astrid = client.post(f"/api/intake/{quiz1['intake_token']}", json=full_payload).json()
+        s1_henrik = client.post(
+            f"/api/intake/{quiz1['intake_token']}",
+            json={
+                "nickname": "Henrik",
+                "top_songs": ["Bohemian Rhapsody - Queen"],
+                "top_artists": ["Queen"],
+                "minutes_listened": 68000,
+            },
+        ).json()
+        s3_nora = client.post(
+            f"/api/intake/{quiz3['intake_token']}",
+            json={"nickname": "Nora", "top_songs": ["Dreams - Fleetwood Mac"]},
+        ).json()
+
+        # 1. Happy path: copy Astrid from Quiz 1 -> Quiz 2
+        res = client.post(
+            f"/api/quizzes/{quiz2['id']}/submissions/copy",
+            json={
+                "source_quiz_id": quiz1["id"],
+                "submission_ids": [s1_astrid["id"]],
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["copied_count"] == 1
+        assert body["updated_count"] == 0
+        assert body["skipped_count"] == 0
+        assert body["skipped_nicknames"] == []
+        assert len(body["submissions"]) == 1
+
+        copied = body["submissions"][0]
+        assert copied["id"] != s1_astrid["id"]
+        assert copied["quiz_id"] == quiz2["id"]
+        for key, expected in full_payload.items():
+            assert copied[key] == expected
+
+        # 2. Deep-copy isolation: editing the copy in Quiz 2 does not affect Quiz 1
+        patch_res = client.patch(
+            f"/api/quizzes/{quiz2['id']}/submissions/{copied['id']}",
+            json={
+                "nickname": "  astrid  ",
+                "top_songs": ["Edited Song - Other"],
+                "minutes_listened": 9999,
+            },
+        )
+        assert patch_res.status_code == 200
+        q1_subs = client.get(f"/api/quizzes/{quiz1['id']}/submissions").json()
+        orig_astrid = next(s for s in q1_subs if s["id"] == s1_astrid["id"])
+        assert orig_astrid["top_songs"] == ["Midnight City - M83", "Wait - M83"]
+        assert orig_astrid["minutes_listened"] == 42000
+
+        # 3. Conflict handling (skip default): case-insensitive trimmed match skips Astrid
+        skip_res = client.post(
+            f"/api/quizzes/{quiz2['id']}/submissions/copy",
+            json={
+                "source_quiz_id": quiz1["id"],
+                "submission_ids": [s1_astrid["id"], s1_henrik["id"]],
+                "on_duplicate": "skip",
+            },
+        )
+        assert skip_res.status_code == 200
+        skip_body = skip_res.json()
+        assert skip_body["copied_count"] == 1
+        assert skip_body["updated_count"] == 0
+        assert skip_body["skipped_count"] == 1
+        assert skip_body["skipped_nicknames"] == ["Astrid"]
+        assert len(skip_body["submissions"]) == 2
+        q2_astrid = next(s for s in skip_body["submissions"] if s["id"] == copied["id"])
+        assert q2_astrid["minutes_listened"] == 9999
+
+        # 4. Conflict handling (replace): overwrites Astrid's Quiz 2 submission in place
+        rep_res = client.post(
+            f"/api/quizzes/{quiz2['id']}/submissions/copy",
+            json={
+                "source_quiz_id": quiz1["id"],
+                "submission_ids": [s1_astrid["id"]],
+                "on_duplicate": "replace",
+            },
+        )
+        assert rep_res.status_code == 200
+        rep_body = rep_res.json()
+        assert rep_body["copied_count"] == 0
+        assert rep_body["updated_count"] == 1
+        assert rep_body["skipped_count"] == 0
+        assert rep_body["skipped_nicknames"] == []
+        replaced = next(s for s in rep_body["submissions"] if s["id"] == copied["id"])
+        assert replaced["nickname"] == "Astrid"
+        assert replaced["top_songs"] == ["Midnight City - M83", "Wait - M83"]
+        assert replaced["minutes_listened"] == 42000
+
+        # Deleting the copy in Quiz 2 leaves Quiz 1 intact
+        del_res = client.delete(f"/api/quizzes/{quiz2['id']}/submissions/{copied['id']}")
+        assert del_res.status_code == 200
+        q1_after_del = client.get(f"/api/quizzes/{quiz1['id']}/submissions").json()
+        assert any(s["id"] == s1_astrid["id"] for s in q1_after_del)
+
+        # 5. Validation errors: self-copy, empty list, wrong-source submission ID
+        assert (
+            client.post(
+                f"/api/quizzes/{quiz1['id']}/submissions/copy",
+                json={"source_quiz_id": quiz1["id"], "submission_ids": [s1_astrid["id"]]},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                f"/api/quizzes/{quiz2['id']}/submissions/copy",
+                json={"source_quiz_id": quiz1["id"], "submission_ids": []},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                f"/api/quizzes/{quiz2['id']}/submissions/copy",
+                json={"source_quiz_id": quiz1["id"], "submission_ids": [s3_nora["id"]]},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                f"/api/quizzes/{quiz2['id']}/submissions/copy",
+                json={"source_quiz_id": quiz1["id"], "submission_ids": ["nonexistent-id"]},
+            ).status_code
+            == 400
+        )
+
+        # 6. Cross-host isolation (403) and unauthenticated (401)
+        async def _seed_other_host() -> None:
+            async with app.state.db.session_factory() as s:
+                s.add(
+                    HostSessionORM(
+                        id="copy-other-host",
+                        host_id="spotify:other-copy-host",
+                        display_name="Other Host",
+                        auth_mode="spotify",
+                        created_at=datetime.now(UTC),
+                    )
+                )
+                await s.commit()
+
+        asyncio.run(_seed_other_host())
+
+        other_client = TestClient(app)
+        other_client.cookies.set("wbv_session", "copy-other-host")
+        other_quiz = other_client.post("/api/quizzes", json={"title": "Other Quiz"}).json()
+
+        # Other host cannot pull from host 1's quiz
+        assert (
+            other_client.post(
+                f"/api/quizzes/{other_quiz['id']}/submissions/copy",
+                json={"source_quiz_id": quiz1["id"], "submission_ids": [s1_astrid["id"]]},
+            ).status_code
+            == 403
+        )
+        # Other host cannot push into host 1's quiz
+        other_sub = other_client.post(
+            f"/api/intake/{other_quiz['intake_token']}",
+            json={"nickname": "Sam", "top_songs": ["Take On Me - a-ha"]},
+        ).json()
+        assert (
+            other_client.post(
+                f"/api/quizzes/{quiz2['id']}/submissions/copy",
+                json={"source_quiz_id": other_quiz["id"], "submission_ids": [other_sub["id"]]},
+            ).status_code
+            == 403
+        )
+        # Unauthenticated rejected with 401
+        anon_client = TestClient(app)
+        assert (
+            anon_client.post(
+                f"/api/quizzes/{quiz2['id']}/submissions/copy",
+                json={"source_quiz_id": quiz1["id"], "submission_ids": [s1_astrid["id"]]},
+            ).status_code
+            == 401
+        )
+
+
+
 

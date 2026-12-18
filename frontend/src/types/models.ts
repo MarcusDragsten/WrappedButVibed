@@ -293,6 +293,22 @@ export interface UnifySubmissionsResponse {
   submissions: Submission[];
 }
 
+export type CopyDuplicateMode = 'skip' | 'replace';
+
+export interface CopySubmissionsPayload {
+  source_quiz_id: string;
+  submission_ids: string[];
+  on_duplicate?: CopyDuplicateMode;
+}
+
+export interface CopySubmissionsResponse {
+  copied_count: number;
+  updated_count: number;
+  skipped_count: number;
+  skipped_nicknames: string[];
+  submissions: Submission[];
+}
+
 export const CATEGORY_LABELS: Record<RoundCategory, string> = {
   top_song_mystery: 'Mystery Song & Intro',
   top_artist: 'Top Artist Card',

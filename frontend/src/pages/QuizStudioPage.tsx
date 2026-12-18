@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  CopyPlus,
   Crown,
   Disc3,
   ExternalLink,
@@ -26,10 +27,12 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { CopySubmissionsModal } from '../components/CopySubmissionsModal';
 import { QrCodeBox } from '../components/QrCodeBox';
 import { SpotifyTrackPicker } from '../components/SpotifyTrackPicker';
 import { SubmissionAuditPanel } from '../components/SubmissionAuditPanel';
 import { useSpotifyPlayer } from '../hooks/useSpotifyPlayer';
+import { formatCopySubmissionsNotice } from '../utils/copySubmissions';
 import {
   clampCueSeconds,
   CUE_OFFSET_PRESETS_SEC,
@@ -45,6 +48,7 @@ import {
   CATEGORY_LABELS,
   QUESTION_MIX_OPTIONS,
   type AuthState,
+  type CopySubmissionsResponse,
   type FuzzyCluster,
   type ImportPreview,
   type Question,
@@ -146,10 +150,12 @@ export function QuizStudioPage() {
 
   const [auth, setAuth] = useState<AuthState | null>(null);
   const [quiz, setQuiz] = useState<Quiz | null>(null);
+  const [otherQuizzes, setOtherQuizzes] = useState<Quiz[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [playlists, setPlaylists] = useState<SpotifyPlaylist[]>([]);
   const [tab, setTab] = useState<'data' | 'questions' | 'scoring'>('data');
+  const [copyModalOpen, setCopyModalOpen] = useState(false);
 
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -208,14 +214,16 @@ export function QuizStudioPage() {
   const [confirmBusy, setConfirmBusy] = useState(false);
 
   const loadAll = useCallback(async () => {
-    const [me, qz, subs, qs] = await Promise.all([
+    const [me, qz, allQuizzes, subs, qs] = await Promise.all([
       api.getAuthMe(),
       api.getQuiz(quizId),
+      api.listQuizzes(),
       api.listSubmissions(quizId),
       api.listQuestions(quizId),
     ]);
     setAuth(me);
     setQuiz(qz);
+    setOtherQuizzes(allQuizzes.filter((q) => q.id !== quizId));
     setTitleInput(qz.title);
     setScoring(qz.scoring);
     setSubmissions(subs);
@@ -373,6 +381,20 @@ export function QuizStudioPage() {
     setAuditOpen(false);
     setAuditing(false);
     setAuditSpotifyProgress(null);
+  }
+
+  function handleSubmissionsCopied(res: CopySubmissionsResponse) {
+    setSubmissions(res.submissions);
+    if (res.copied_count > 0 || res.updated_count > 0) {
+      activeAuditRunRef.current += 1;
+      setAuditReport(null);
+      setAuditOpen(false);
+      setAuditing(false);
+      setAuditSpotifyProgress(null);
+      setAuditSpotifyError(null);
+    }
+    setError('');
+    setNotice(formatCopySubmissionsNotice(res));
   }
 
   async function handleRunAudit() {
@@ -986,6 +1008,18 @@ export function QuizStudioPage() {
                   />
                   <button
                     type="button"
+                    onClick={() => {
+                      setError('');
+                      setNotice('');
+                      setCopyModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-2 rounded-lg border border-[#3D474F] bg-[#1D2226] px-4 py-2.5 text-sm font-semibold text-[#F5F7F5] hover:border-[#1ED760]"
+                  >
+                    <CopyPlus className="h-4 w-4 text-[#1ED760]" aria-hidden="true" />
+                    Copy from Another Quiz
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleRunAudit}
                     disabled={auditing || submissions.length === 0}
                     className="inline-flex items-center gap-2 rounded-lg border border-[#3D474F] bg-[#1D2226] px-4 py-2.5 text-sm font-semibold text-[#F5F7F5] hover:border-[#1ED760] disabled:opacity-40"
@@ -1038,8 +1072,9 @@ export function QuizStudioPage() {
 
               {submissions.length === 0 ? (
                 <p className="text-sm text-[#8B9690]">
-                  No contestant submissions yet. Share the intake link above or import a CSV/XLSX
-                  sheet (at least 2 submissions needed to auto-generate).
+                  No contestant submissions yet. Share the intake link above, import a CSV/XLSX
+                  sheet, or copy submissions from another quiz (at least 2 submissions needed to
+                  auto-generate).
                 </p>
               ) : (
                 <div className="overflow-x-auto">
@@ -1126,6 +1161,7 @@ export function QuizStudioPage() {
                                     quizId={quiz.id}
                                     submission={s}
                                     editing={editingSubId === s.id}
+                                    otherQuizzes={otherQuizzes}
                                     onStartEdit={() => {
                                       setError('');
                                       setNotice('');
@@ -1138,6 +1174,10 @@ export function QuizStudioPage() {
                                       );
                                       setEditingSubId(null);
                                       setNotice(`Saved changes for ${updated.nickname}.`);
+                                    }}
+                                    onCopiedToQuiz={(targetTitle, res) => {
+                                      setError('');
+                                      setNotice(formatCopySubmissionsNotice(res, targetTitle));
                                     }}
                                   />
                                 </td>
@@ -1950,6 +1990,15 @@ export function QuizStudioPage() {
           onClose={() => setPickerOpen(false)}
         />
       )}
+
+      <CopySubmissionsModal
+        open={copyModalOpen}
+        targetQuizId={quiz.id}
+        targetSubmissions={submissions}
+        otherQuizzes={otherQuizzes}
+        onClose={() => setCopyModalOpen(false)}
+        onCopied={handleSubmissionsCopied}
+      />
 
       <ConfirmDialog
         open={Boolean(pendingAction)}
