@@ -301,7 +301,7 @@ export function PlayerPage() {
 
   if (!joinedPin || !reconnectToken) {
     return (
-      <div className="flex min-h-screen flex-col justify-center bg-[#0B0D0E] px-6 py-12">
+      <div className="flex min-h-dvh flex-col justify-center bg-[#0B0D0E] px-6 py-12">
         <div className="mx-auto w-full max-w-sm space-y-8">
           <div className="space-y-2 text-center">
             <Link to="/" className="inline-flex items-center gap-2 text-[#1ED760]">
@@ -386,8 +386,8 @@ export function PlayerPage() {
     : [];
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0B0D0E] text-[#F5F7F5]">
-      <header className="flex items-center justify-between border-b border-[#2A3137] bg-[#14171A] px-4 py-3">
+    <div className="flex h-dvh flex-col overflow-hidden overscroll-none bg-[#0B0D0E] text-[#F5F7F5]">
+      <header className="flex shrink-0 items-center justify-between border-b border-[#2A3137] bg-[#14171A] px-4 py-3">
         <div className="font-bold">{me?.nickname ?? nickname}</div>
         <div className="flex items-center gap-3 text-sm">
           <span className="tabular-nums-mono rounded bg-[#1D2226] px-2.5 py-1 font-bold text-[#1ED760]">
@@ -403,14 +403,15 @@ export function PlayerPage() {
         <div
           role="status"
           aria-live="polite"
-          className="flex items-center justify-center gap-2 border-b border-[#F5B82E]/40 bg-[#F5B82E]/15 px-4 py-2 text-sm font-semibold text-[#F5B82E]"
+          className="flex shrink-0 items-center justify-center gap-2 border-b border-[#F5B82E]/40 bg-[#F5B82E]/15 px-4 py-2 text-sm font-semibold text-[#F5B82E]"
         >
           <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>Reconnecting to game…</span>
         </div>
       )}
 
-      <main className="mx-auto flex w-full max-w-lg flex-1 flex-col justify-center p-5 space-y-6">
+      <main className="mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col overflow-y-auto overscroll-y-contain px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-5">
+        <div className="my-auto w-full space-y-4">
         {error && (
           <div role="alert" className="rounded-lg border border-[#E84545] bg-[#14171A] p-3 text-sm text-[#E84545]">
             {error}
@@ -500,10 +501,10 @@ export function PlayerPage() {
                       key={idx}
                       type="button"
                       onClick={() => submitChoice(idx)}
-                      className={`flex min-h-32 flex-col items-center justify-center gap-3 rounded-2xl p-4 text-center font-extrabold ${theme.bg} ${theme.hover} ${theme.ink}`}
+                      className={`flex min-h-28 sm:min-h-32 flex-col items-center justify-center gap-3 rounded-2xl p-4 text-center font-extrabold break-words touch-manipulation ${theme.bg} ${theme.hover} ${theme.ink}`}
                     >
                       <AnswerShape index={idx} size={28} />
-                      <span className="text-base leading-tight">{opt}</span>
+                      <span className="w-full text-base leading-tight">{opt}</span>
                     </button>
                   );
                 })}
@@ -601,6 +602,7 @@ export function PlayerPage() {
             </Link>
           </div>
         )}
+        </div>
       </main>
     </div>
   );
